@@ -1,0 +1,13 @@
+{
+	"name": "Bar",
+	"id": "dev.mdrv.bar",
+	"appearance": "dark",
+	"rust": ".",
+	"root": "Bar",
+	"capabilities": {
+		"windows": {
+			"overlay": true
+		},
+		"application": true
+	}
+}

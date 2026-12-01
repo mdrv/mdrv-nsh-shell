@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/nsh-hyprland"]
+members = ["bar", "crates/nsh-hyprland"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,10 +15,14 @@ nsh-core = { path = "../nsh/crates/nsh-core" }
 nsh-base = { path = "../nsh/crates/nsh-base" }
 nsh-engine = { path = "../nsh/crates/nsh-engine" }
 nsh-macros = { path = "../nsh/crates/nsh-macros" }
+nsh-platform-linux = { path = "../nsh/crates/nsh-platform-linux" }
 nsh-testing = { path = "../nsh/crates/nsh-testing" }
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+env_logger = "0.11"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 thiserror = "2"
 
 [profile.dev]

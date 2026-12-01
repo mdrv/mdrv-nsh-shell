@@ -1,0 +1,30 @@
+[package]
+name = "mdrv-bar"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { workspace = true, features = ["clock"] }
+env_logger = { workspace = true }
+log = { workspace = true }
+nsh-core = { workspace = true }
+nsh-base = { workspace = true }
+nsh-hyprland = { path = "../crates/nsh-hyprland" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { workspace = true }
+
+[dev-dependencies]
+nsh-engine = { workspace = true }
+nsh-testing = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[features]
+default = []
+# A compositor that answers like Hyprland, for the bar's tests.
+testing = ["nsh-hyprland/testing"]
+
+[lints.rust]
+missing_docs = "warn"
