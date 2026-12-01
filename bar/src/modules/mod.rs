@@ -2,6 +2,7 @@
 //! between them.
 
 mod active_window;
+mod battery;
 mod clock;
 mod media;
 mod workspaces;
@@ -9,6 +10,7 @@ mod workspaces;
 use nsh_core::{element::AnyElement, prelude::*};
 use nsh_hyprland::Hyprland;
 use nsh_mpris::Mpris;
+use nsh_upower::Upower;
 
 use super::ui;
 
@@ -35,7 +37,8 @@ pub(crate) fn center(hypr: Option<Hyprland>) -> AnyElement {
     active_window::center(hypr)
 }
 
-/// The strip's right end: the clock and the way to hide the strip.
-pub(crate) fn right(hide: impl Fn() + 'static) -> AnyElement {
-    clock::right(hide)
+/// The strip's right end: the battery, the clock, and the way to hide
+/// the strip.
+pub(crate) fn right(hide: impl Fn() + 'static, upower: Option<Upower>) -> AnyElement {
+    clock::right(hide, upower)
 }

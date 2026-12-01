@@ -3,18 +3,23 @@
 use std::time::Duration;
 
 use nsh_core::{element::AnyElement, prelude::*};
+use nsh_upower::Upower;
 
+use super::battery;
 use super::ui::{self, bar_button, theme};
 
-/// The right end of the strip.
-pub(crate) fn right(hide: impl Fn() + 'static) -> AnyElement {
+/// The right end of the strip: the battery (when there is one to show),
+/// a hairline, the clock, the hide button.
+pub(crate) fn right(hide: impl Fn() + 'static, upower: Option<Upower>) -> AnyElement {
     let now = signal(clock());
     set_interval(Duration::from_secs(1), move || now.set(clock()));
-    view()
-        .flex_row()
-        .items_center()
-        .h_full()
-        .child(ui::text::separator())
+    let mut row = view().flex_row().items_center().h_full();
+    if let Some(upower) = upower {
+        row = row
+            .child(ui::text::separator())
+            .child(battery::battery(upower));
+    }
+    row.child(ui::text::separator())
         .child(
             text(now)
                 .text_size(px(theme::TEXT))

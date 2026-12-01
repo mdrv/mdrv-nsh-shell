@@ -32,15 +32,53 @@ pub(crate) fn center(hypr: Option<Hyprland>) -> AnyElement {
         .absolute()
         .top(px(0.0))
         .bottom(px(0.0))
-        .left(percentage(25.0))
-        .w(percentage(50.0))
+        .left(percentage(0.25))
+        .w(percentage(0.5))
         .flex_row()
         .items_center()
         .justify_center()
-        .pointer_events(PointerEvents::None)
         .child(match title {
             Some(title) => ui::text::ellipsis(title, theme::colors::MUTED),
             None => ui::text::ellipsis(SharedString::from(""), theme::colors::MUTED),
         })
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    use nsh_hyprland::testing::Compositor;
+    use nsh_testing::Headless;
+
+    use super::*;
+
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    const WAIT: Duration = Duration::from_secs(10);
+
+    #[component]
+    fn Probe() -> impl IntoElement {
+        let sockets = nsh_hyprland::Sockets::in_dir(DIR.get().unwrap());
+        let hypr = Hyprland::to(sockets).unwrap();
+        view()
+            .relative()
+            .w(px(360.0))
+            .h(px(theme::HEIGHT))
+            .flex_row()
+            .child(center(Some(hypr)))
+    }
+
+    #[test]
+    fn the_center_shows_the_active_window_s_title() {
+        let fake = Compositor::start(nsh_hyprland::testing::fixture);
+        DIR.set(fake.dir().to_path_buf()).unwrap();
+        let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            Probe,
+        >()))
+        .unwrap();
+        app.first_render().unwrap();
+        app.wait_for_within("one", WAIT).unwrap();
+    }
 }

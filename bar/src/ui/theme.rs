@@ -54,6 +54,12 @@ pub(crate) mod colors {
     pub(crate) const URGENT: AdaptiveColor = tone(0xeb4d4b, 1.0);
     /// The keyboard's ring.
     pub(crate) const FOCUS: AdaptiveColor = tone(0xffffff, 0.6);
+    /// A battery below a seventh.
+    pub(crate) const CRITICAL: AdaptiveColor = tone(0xe74c3c, 1.0);
+    /// A battery below a third.
+    pub(crate) const WARNING: AdaptiveColor = tone(0xf39c12, 1.0);
+    /// A battery being filled.
+    pub(crate) const CHARGING: AdaptiveColor = tone(0x26a65b, 1.0);
 }
 
 /// The strip's motion: the pointer's feedback is instant, a change of

@@ -27,15 +27,20 @@ and the compositor's gaps keep them clear of it.
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ [1 2 3 4]                      a title                         │ 12:34:56 │ ▾ │
-└──────────────────────────────────────────────────────────────────┘
-  left: workspaces of this     center: the middle half,       right: clock, hide
-  monitor, in order            no touch, an ellipsis
+│ [1 2 3 4] ▮ song - artist      a title                 │ 42% ▮ 1:30 │ 12:34:56 │ ▾ │
+└──────────────────────────────────────────────────────────────────────────────┘
+  left: workspaces of this     center: the middle half,   right: battery, clock, hide
+  monitor, then the media      no touch, an ellipsis
+  button
 ```
 
 The title takes the middle half of the screen so the groups at the ends
 can grow without pushing it off center. The left end grows with the
-workspaces; the right end with what comes (battery, memory, tray).
+workspaces; the right end with what comes (memory, the tray). Between
+the title and the clock, the battery: UPower's display device, hidden
+without one, `100%` with a bolt when charging, a filling battery glyph
+otherwise and the time left under it; critical under a seventh,
+warning under a third, as QuickShell's bar judged it.
 
 ## Motion inventory
 
@@ -67,6 +72,6 @@ an 8 pt sliver at the bottom edge, where a finger lands anyway.
 
 ## Not yet
 
-Window icons and counts in the workspaces, media, battery, memory,
-the tray, a settings menu, and a test on a second monitor (the strip
-finds its compositor monitor by the display's name).
+Window icons and counts in the workspaces, memory, the tray, a
+settings menu, and a test on a second monitor (the strip finds its
+compositor monitor by the display's name).

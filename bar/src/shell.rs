@@ -18,6 +18,7 @@ use nsh_core::{
 };
 use nsh_hyprland::{Hyprland, Monitor};
 use nsh_mpris::Mpris;
+use nsh_upower::Upower;
 
 use crate::{
     ipc::{self, Command},
@@ -70,6 +71,13 @@ pub(crate) fn monitor_of<'a>(
 /// model keeps hidden.
 #[component]
 pub fn Bar() -> impl IntoElement {
+    let upower = match Upower::connect() {
+        Ok(upower) => Some(upower),
+        Err(e) => {
+            log::warn!("UPower: {e}; the strip shows no battery");
+            None
+        }
+    };
     let hypr = match Hyprland::connect() {
         Ok(hypr) => Some(hypr),
         Err(e) => {
@@ -144,6 +152,7 @@ pub fn Bar() -> impl IntoElement {
                     monitor,
                     hypr.clone(),
                     mpris.clone(),
+                    upower.clone(),
                     shown,
                     mounted,
                 )
@@ -199,6 +208,7 @@ fn bar_window(
     monitor: Option<&Monitor>,
     hypr: Option<Hyprland>,
     mpris: Option<Mpris>,
+    upower: Option<Upower>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
 ) -> AnyElement {
@@ -213,7 +223,16 @@ fn bar_window(
         .display(display.id)
         .attributes(layer(BOTTOM))
         .open(move || mounted.get())
-        .content(move || strip(hypr.clone(), monitor.clone(), mpris.clone(), shown, mounted))
+        .content(move || {
+            strip(
+                hypr.clone(),
+                monitor.clone(),
+                mpris.clone(),
+                upower.clone(),
+                shown,
+                mounted,
+            )
+        })
         .into_element()
 }
 
@@ -223,6 +242,7 @@ fn strip(
     hypr: Option<Hyprland>,
     monitor: Option<SharedString>,
     mpris: Option<Mpris>,
+    upower: Option<Upower>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
 ) -> impl IntoElement {
@@ -258,7 +278,7 @@ fn strip(
         .child(modules::left(hypr.clone(), monitor, mpris.clone()))
         .child(modules::center(hypr))
         .child(view().flex_1())
-        .child(modules::right(move || shown.set(false)))
+        .child(modules::right(move || shown.set(false), upower))
 }
 
 /// Moves `value` to `to` in the strip's time, or at once when the user
