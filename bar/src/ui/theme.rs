@@ -17,6 +17,8 @@ pub(crate) const TARGET: f32 = 44.0;
 pub(crate) const RADIUS: f32 = 6.0;
 /// Text in the strip.
 pub(crate) const TEXT: f32 = 13.0;
+/// Between an icon and its text.
+pub(crate) const GAP: f32 = 6.0;
 /// A vertical hairline.
 pub(crate) const SEPARATOR: f32 = 1.0;
 

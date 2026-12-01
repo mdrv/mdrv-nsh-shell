@@ -17,6 +17,7 @@ and the compositor's gaps keep them clear of it.
 | `BAR`                               | `#2b303c` at 72%                  | the strip                                |
 | `TEXT` / `MUTED`                    | white at 100 / 67%               | the current thing / information          |
 | `SEPARATOR`                         | white at 20%                      | a hairline between groups                |
+| `GAP`                              | 6                                 | between an icon and its text             |
 | `HOVER` / `ACTIVE`                  | white at 10 / 18%                 | under the pointer / under a press        |
 | `SELECTED`                          | `#64727d`                         | the current workspace's fill             |
 | `URGENT`                            | `#eb4d4b`                         | a workspace that asks for attention      |

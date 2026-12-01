@@ -50,13 +50,16 @@ impl Default for State {
     }
 }
 
-/// An MPRIS player on a private session bus (a `dbus-daemon` of its
-/// own): what it plays is [`State`], and it answers the calls as the
-/// spec says, remembering them.
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// An MPRIS player on a session bus: a private one (a `dbus-daemon` of
+/// its own) with [`FakePlayer::start`], the environment's with
+/// [`FakePlayer::session`]. What it plays is [`State`], and it answers
+/// the calls as the spec says, remembering them.
 pub struct FakePlayer {
     /// The bus's address, for [`crate::Mpris::to`].
     pub address: String,
-    daemon: Child,
+    daemon: Option<Child>,
     executor: Option<std::thread::JoinHandle<()>>,
     stop: nsh_service::Sender<()>,
     connection: zbus::Connection,
@@ -66,7 +69,7 @@ pub struct FakePlayer {
 
 impl FakePlayer {
     /// Starts the bus and the player, named `org.mpris.MediaPlayer2.<name>`.
-    pub fn start(name: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    pub fn start(name: &str) -> Result<Self, Error> {
         let mut daemon = Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
             .stdout(Stdio::piped())
@@ -76,12 +79,21 @@ impl FakePlayer {
             .next()
             .ok_or("dbus-daemon printed no address")??;
         if !address.starts_with("unix:") {
-            let error: Box<dyn std::error::Error + Send + Sync> =
-                format!("dbus-daemon's address is odd: {address}").into();
             let _ = daemon.kill();
-            return Err(error);
+            return Err(format!("dbus-daemon's address is odd: {address}").into());
         }
+        let mut player = Self::open(Some(address), name)?;
+        player.daemon = Some(daemon);
+        Ok(player)
+    }
 
+    /// The player on the session bus the environment names, where a
+    /// real one is: for trying an app against it by hand.
+    pub fn session(name: &str) -> Result<Self, Error> {
+        Self::open(None, name)
+    }
+
+    fn open(address: Option<String>, name: &str) -> Result<Self, Error> {
         // The connection's tasks need a thread that drives them: this
         // one waits for nothing until the player is dropped.
         let (stop, mut stopped) = nsh_service::channel();
@@ -94,10 +106,14 @@ impl FakePlayer {
         let state = Arc::new(Mutex::new(State::default()));
         let calls = Arc::new(Mutex::new(Vec::new()));
         let connection = async_io::block_on(async {
-            let connection =
-                zbus::connection::Builder::address(zbus::Address::from_str(&address)?)?
-                    .build()
-                    .await?;
+            let connection = match &address {
+                Some(address) => {
+                    zbus::connection::Builder::address(zbus::Address::from_str(address)?)?
+                        .build()
+                        .await?
+                }
+                None => zbus::connection::Builder::session()?.build().await?,
+            };
             connection
                 .object_server()
                 .at(
@@ -115,8 +131,8 @@ impl FakePlayer {
         })?;
 
         Ok(Self {
-            address,
-            daemon,
+            address: address.unwrap_or_default(),
+            daemon: None,
             executor: Some(executor),
             stop,
             connection,
@@ -213,8 +229,10 @@ impl Drop for FakePlayer {
         if let Some(executor) = self.executor.take() {
             let _ = executor.join();
         }
-        let _ = self.daemon.kill();
-        let _ = self.daemon.wait();
+        if let Some(mut daemon) = self.daemon.take() {
+            let _ = daemon.kill();
+            let _ = daemon.wait();
+        }
     }
 }
 

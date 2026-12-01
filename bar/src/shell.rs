@@ -17,6 +17,7 @@ use nsh_core::{
     prelude::*,
 };
 use nsh_hyprland::{Hyprland, Monitor};
+use nsh_mpris::Mpris;
 
 use crate::{
     ipc::{self, Command},
@@ -76,6 +77,13 @@ pub fn Bar() -> impl IntoElement {
             None
         }
     };
+    let mpris = match Mpris::connect() {
+        Ok(mpris) => Some(mpris),
+        Err(e) => {
+            log::warn!("MPRIS: {e}; the strip shows no media");
+            None
+        }
+    };
     // What the user wants, and whether the strip's window is up: the
     // strip slides out before its window goes.
     let shown = signal(true);
@@ -131,7 +139,14 @@ pub fn Bar() -> impl IntoElement {
             .iter()
             .map(|display| {
                 let monitor = monitor_of(&display.name, display.primary, &monitors);
-                bar_window(display, monitor, hypr.clone(), shown, mounted)
+                bar_window(
+                    display,
+                    monitor,
+                    hypr.clone(),
+                    mpris.clone(),
+                    shown,
+                    mounted,
+                )
             })
             .collect::<Vec<_>>()
     });
@@ -183,6 +198,7 @@ fn bar_window(
     display: &Display,
     monitor: Option<&Monitor>,
     hypr: Option<Hyprland>,
+    mpris: Option<Mpris>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
 ) -> AnyElement {
@@ -197,7 +213,7 @@ fn bar_window(
         .display(display.id)
         .attributes(layer(BOTTOM))
         .open(move || mounted.get())
-        .content(move || strip(hypr.clone(), monitor.clone(), shown, mounted))
+        .content(move || strip(hypr.clone(), monitor.clone(), mpris.clone(), shown, mounted))
         .into_element()
 }
 
@@ -206,6 +222,7 @@ fn bar_window(
 fn strip(
     hypr: Option<Hyprland>,
     monitor: Option<SharedString>,
+    mpris: Option<Mpris>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
 ) -> impl IntoElement {
@@ -238,7 +255,7 @@ fn strip(
         .bg(theme::colors::BAR)
         .select_none()
         .bind_translate_y(&y)
-        .child(modules::left(hypr.clone(), monitor))
+        .child(modules::left(hypr.clone(), monitor, mpris.clone()))
         .child(modules::center(hypr))
         .child(view().flex_1())
         .child(modules::right(move || shown.set(false)))

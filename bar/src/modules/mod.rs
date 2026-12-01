@@ -3,20 +3,29 @@
 
 mod active_window;
 mod clock;
+mod media;
 mod workspaces;
 
 use nsh_core::{element::AnyElement, prelude::*};
 use nsh_hyprland::Hyprland;
+use nsh_mpris::Mpris;
 
 use super::ui;
 
 /// The strip's left end: the workspaces of the bar's monitor, as the
 /// compositor reports them (nothing off Hyprland, or on a screen the
-/// compositor does not name).
-pub(crate) fn left(hypr: Option<Hyprland>, monitor: Option<SharedString>) -> AnyElement {
+/// compositor does not name), then the active player's track.
+pub(crate) fn left(
+    hypr: Option<Hyprland>,
+    monitor: Option<SharedString>,
+    mpris: Option<Mpris>,
+) -> AnyElement {
     let mut row = view().flex_row().items_center().h_full();
-    if let (Some(hypr), Some(monitor)) = (hypr, monitor) {
-        row = row.child(workspaces::workspaces(hypr, monitor));
+    if let (Some(hypr), Some(monitor)) = (&hypr, &monitor) {
+        row = row.child(workspaces::workspaces(hypr.clone(), monitor.clone()));
+    }
+    if let Some(mpris) = mpris {
+        row = row.child(ui::text::separator()).child(media::media(mpris));
     }
     row.into_element()
 }

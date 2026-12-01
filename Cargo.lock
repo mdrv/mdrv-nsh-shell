@@ -2793,6 +2793,7 @@ dependencies = [
  "nsh-core",
  "nsh-engine",
  "nsh-hyprland",
+ "nsh-mpris",
  "nsh-platform-linux",
  "nsh-testing",
  "serde_json",

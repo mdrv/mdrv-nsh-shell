@@ -11,6 +11,7 @@ log = { workspace = true }
 nsh-core = { workspace = true }
 nsh-base = { workspace = true }
 nsh-hyprland = { path = "../crates/nsh-hyprland" }
+nsh-mpris = { path = "../crates/nsh-mpris" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { workspace = true }
@@ -23,8 +24,9 @@ tempfile = { workspace = true }
 
 [features]
 default = []
-# A compositor that answers like Hyprland, for the bar's tests.
-testing = ["nsh-hyprland/testing"]
+# A compositor that answers like Hyprland and a player on a bus of its
+# own, for the bar's tests.
+testing = ["nsh-hyprland/testing", "nsh-mpris/testing"]
 
 [lints.rust]
 missing_docs = "warn"

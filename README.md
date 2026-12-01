@@ -8,16 +8,14 @@ It replaces a QuickShell bar.
 Rust only: no TSX. Every service is a crate of its own, shaped like an
 nshm module (`crates/`), and the bar is an app that uses them.
 
-| Crate          | What it does                                                                                                   |
-| -------------- | -------------------------------------------------------------------------------------------------------------- |
-| `nsh-hyprland` | Hyprland's two sockets: workspaces, windows and monitors as signals, the event stream, requests and dispatchers |
-| `bar`          | the strip itself: a layer-shell window at the screen's bottom edge per monitor, with the workspaces, the active window's title and a clock; hides on `super+b`, `mdrv-bar toggle` or a press on the sliver it leaves behind |
+| Crate          | What it does                                                                                                                      |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `nsh-hyprland` | Hyprland's two sockets: workspaces, windows and monitors as signals, the event stream, requests and dispatchers                    |
+| `nsh-mpris`    | the session bus's media players as signals (the players, the active one, play/pause, next, previous, seek)                         |
+| `nsh-service`  | what the service modules share: a channel from a thread of its own to the engine thread, a stop flag, a backoff                     |
+| `bar`          | the strip: a layer-shell window at the bottom edge of each screen, with the workspaces, the active player's track, the window title and a clock; hides on `mdrv-bar toggle` or `super+b` |
 
-| `nsh-service`  | what the service modules share: a channel from a thread of its own to the engine thread, a stop flag, a backoff |
-
-Planned: `nsh-upower`, `nsh-tray`, and `nsh-osk`.
-
-| `nsh-mpris`    | the session bus's media players as signals (the players, the active one, play/pause, next, previous, seek) |
+Planned: `nsh-upower` (the battery), `nsh-tray` (the host of the system tray), and `nsh-osk` (an on-screen keyboard).
 
 ## Layout
 
@@ -36,5 +34,10 @@ checkout, or the app and its host would link two `nsh-core`s.
 
 ```sh
 cargo test -p nsh-hyprland -p nsh-mpris --features nsh-mpris/testing
+cargo test -p mdrv-bar --features mdrv-bar/testing
 cargo run -p mdrv-bar        # from bar/, `nsh run` builds the real host
+
+# A player on the session bus, to try the strip's media button by hand
+# (`playerctl -p fake play-pause`):
+cargo run -p nsh-mpris --features testing --example fake-player -- fake
 ```
