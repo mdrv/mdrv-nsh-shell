@@ -9,26 +9,21 @@
 //! everything again when it is back.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::task::{Context, Poll};
 
 use nsh_core::prelude::*;
+use nsh_service::{Backoff, Stop};
 
 use crate::tracker::Tracker;
 use crate::{Client, Error, Event, Monitor, Sockets, State, Workspace, ipc};
 
 /// How long to wait before trying the compositor again; it doubles up to
 /// [`BACKOFF_MAX`].
-const BACKOFF_START: Duration = Duration::from_millis(200);
-const BACKOFF_MAX: Duration = Duration::from_secs(2);
-/// The event reader wakes this often to see whether it should stop.
-const STOP_SLICE: Duration = Duration::from_millis(50);
+const BACKOFF_START: std::time::Duration = std::time::Duration::from_millis(200);
+const BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What the event thread hands the engine thread.
 #[derive(Debug)]
@@ -39,84 +34,6 @@ enum Update {
     Events(Vec<Event>, State),
     /// The compositor went away; the thread tries again.
     Gone,
-}
-
-struct Channel {
-    updates: VecDeque<Update>,
-    waker: Option<Waker>,
-    closed: bool,
-}
-
-fn lock(channel: &Mutex<Channel>) -> std::sync::MutexGuard<'_, Channel> {
-    channel
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// The event thread's end: updates from any thread, woken into the engine.
-#[derive(Clone)]
-struct Sender {
-    channel: Arc<Mutex<Channel>>,
-}
-
-impl Sender {
-    fn send(&self, update: Update) {
-        let waker = {
-            let mut channel = lock(&self.channel);
-            channel.updates.push_back(update);
-            channel.waker.take()
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    /// The thread is done: nothing more comes.
-    fn close(&self) {
-        let waker = {
-            let mut channel = lock(&self.channel);
-            channel.closed = true;
-            channel.waker.take()
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-}
-
-/// The engine thread's end of the channel.
-struct Receiver {
-    channel: Arc<Mutex<Channel>>,
-}
-
-impl Receiver {
-    /// The next update, or `Pending` until one is sent; `None` once the
-    /// thread closed the channel.
-    fn poll_update(&mut self, cx: &mut Context<'_>) -> Poll<Option<Update>> {
-        let mut channel = lock(&self.channel);
-        if let Some(update) = channel.updates.pop_front() {
-            return Poll::Ready(Some(update));
-        }
-        if channel.closed {
-            return Poll::Ready(None);
-        }
-        channel.waker = Some(cx.waker().clone());
-        Poll::Pending
-    }
-}
-
-fn channel() -> (Sender, Receiver) {
-    let channel = Arc::new(Mutex::new(Channel {
-        updates: VecDeque::new(),
-        waker: None,
-        closed: false,
-    }));
-    (
-        Sender {
-            channel: Arc::clone(&channel),
-        },
-        Receiver { channel },
-    )
 }
 
 /// The state as the app reads it: one signal per list, each changing only
@@ -169,6 +86,7 @@ impl Ui {
 }
 
 type Listener = Rc<dyn Fn(&Event)>;
+type Sender = nsh_service::Sender<Update>;
 
 /// Hyprland as an app reads it: the compositor's state as signals, its
 /// events as they come, and a way to ask it anything.
@@ -210,9 +128,8 @@ impl Hyprland {
                 path: sockets.requests.clone(),
             });
         }
-        let (sender, receiver) = channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        run_events(sockets.clone(), sender, Arc::clone(&stop))?;
+        let (sender, receiver) = nsh_service::channel();
+        let stop = run_events(sockets.clone(), sender)?;
         let ui = Ui::new();
         let listeners = Rc::new(RefCell::new(Vec::new()));
         let task = spawn(Deliver {
@@ -394,10 +311,10 @@ impl fmt::Debug for Subscription {
 /// The engine thread's side: takes what the thread learned, changes the
 /// signals, tells the listeners. Dropping it stops the thread.
 struct Deliver {
-    receiver: Receiver,
+    receiver: nsh_service::Receiver<Update>,
     ui: Ui,
     listeners: Rc<RefCell<Vec<(u64, Listener)>>>,
-    stop: Arc<AtomicBool>,
+    stop: Stop,
 }
 
 impl Deliver {
@@ -433,7 +350,7 @@ impl Future for Deliver {
     fn poll(self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
         loop {
-            match this.receiver.poll_update(cx) {
+            match this.receiver.poll_next(cx) {
                 Poll::Ready(Some(update)) => this.deliver(update),
                 Poll::Ready(None) => return Poll::Ready(()),
                 Poll::Pending => return Poll::Pending,
@@ -444,33 +361,33 @@ impl Future for Deliver {
 
 impl Drop for Deliver {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.stop();
     }
 }
 
 /// Starts the thread that follows the compositor.
-fn run_events(sockets: Sockets, sender: Sender, stop: Arc<AtomicBool>) -> Result<(), Error> {
-    std::thread::Builder::new()
-        .name("nsh-hyprland".to_owned())
-        .spawn(move || {
-            let stopped = || stop.load(Ordering::Relaxed);
-            let mut backoff = BACKOFF_START;
-            while !stopped() {
-                match listen(&sockets, &sender, &stopped) {
-                    Ok(()) => break,
-                    Err(error) => log::warn!("Hyprland's event stream ended: {error}"),
-                }
-                sender.send(Update::Gone);
-                let mut waited = Duration::ZERO;
-                while waited < backoff && !stopped() {
-                    std::thread::sleep(STOP_SLICE.min(backoff - waited));
-                    waited += STOP_SLICE;
-                }
-                backoff = (backoff * 2).min(BACKOFF_MAX);
+fn run_events(sockets: Sockets, sender: Sender) -> std::io::Result<Stop> {
+    Stop::spawn("nsh-hyprland", move |stop| {
+        let stopped = || stop.stopped();
+        let mut backoff = Backoff::new(BACKOFF_START, BACKOFF_MAX);
+        while !stopped() {
+            let held = std::time::Instant::now();
+            match listen(&sockets, &sender, &stopped) {
+                Ok(()) => break,
+                Err(error) => log::warn!("Hyprland's event stream ended: {error}"),
             }
-            sender.close();
-        })?;
-    Ok(())
+            // A connection that held was no flurry of failures: wait the
+            // first amount again next time.
+            if held.elapsed() >= std::time::Duration::from_secs(1) {
+                backoff.reset();
+            }
+            sender.send(Update::Gone);
+            if stop.sleep(backoff.wait()) {
+                break;
+            }
+        }
+        sender.close();
+    })
 }
 
 /// One connection: asks for everything, then follows the events until the

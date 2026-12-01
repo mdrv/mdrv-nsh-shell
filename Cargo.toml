@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bar", "crates/nsh-hyprland"]
+members = ["bar", "crates/nsh-hyprland", "crates/nsh-mpris", "crates/nsh-service"]
 
 [workspace.package]
 version = "0.1.0"

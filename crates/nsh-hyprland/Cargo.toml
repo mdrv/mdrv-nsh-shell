@@ -9,6 +9,7 @@ categories = ["gui"]
 
 [dependencies]
 nsh-core.workspace = true
+nsh-service = { path = "../nsh-service" }
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -32,9 +32,9 @@ pub mod event;
 mod hyprland;
 pub mod ipc;
 pub mod model;
-pub mod tracker;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod tracker;
 
 pub use error::Error;
 pub use event::Event;
