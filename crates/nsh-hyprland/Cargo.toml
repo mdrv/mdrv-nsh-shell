@@ -13,6 +13,11 @@ log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[features]
+# A compositor for tests, and for the apps that test with this module.
+testing = ["dep:tempfile"]
 
 [dev-dependencies]
 nsh-engine.workspace = true

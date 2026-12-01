@@ -357,28 +357,7 @@ pub(crate) mod tests {
 
     use super::*;
 
-    pub(crate) const MONITORS: &str = r#"[
-        {"id": 0, "name": "eDP-1", "focused": true, "width": 1920, "height": 1080, "scale": 1,
-         "activeWorkspace": {"id": 1, "name": "1"}},
-        {"id": 1, "name": "DP-1", "focused": false, "width": 3840, "height": 2160, "scale": 1.5,
-         "activeWorkspace": {"id": 2, "name": "2"}}
-    ]"#;
-    pub(crate) const WORKSPACES: &str = r#"[
-        {"id": 1, "name": "1", "monitor": "eDP-1", "monitorID": 0, "windows": 1},
-        {"id": 2, "name": "2", "monitor": "DP-1", "monitorID": 1, "windows": 0},
-        {"id": -99, "name": "special:notes", "type": "special", "monitor": "", "monitorID": -1}
-    ]"#;
-    pub(crate) const CLIENTS: &str = r#"[
-        {"address": "0x1", "mapped": true, "class": "kitty", "title": "one",
-         "workspace": {"id": 1, "name": "1"}, "monitor": 0},
-        {"address": "0x2", "mapped": true, "class": "firefox", "title": "two",
-         "workspace": {"id": 2, "name": "2"}, "monitor": 1},
-        {"address": "0x3", "mapped": false, "class": "kitty", "title": "unmapped",
-         "workspace": {"id": -1, "name": ""}, "monitor": 0}
-    ]"#;
-    pub(crate) const ACTIVE_WORKSPACE: &str = r#"{"id": 1, "name": "1", "monitor": "eDP-1"}"#;
-    pub(crate) const ACTIVE_WINDOW: &str = r#"{"address": "0x1", "mapped": true, "class": "kitty",
-        "title": "one", "workspace": {"id": 1, "name": "1"}, "monitor": 0}"#;
+    use crate::testing::{ACTIVE_WINDOW, ACTIVE_WORKSPACE, CLIENTS, MONITORS, WORKSPACES};
 
     /// The compositor's answers, and what was asked.
     pub(crate) struct Fake {

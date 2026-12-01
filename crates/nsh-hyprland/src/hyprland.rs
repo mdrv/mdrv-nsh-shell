@@ -505,22 +505,12 @@ mod tests {
     use nsh_testing::Headless;
 
     use super::*;
-    use crate::ipc::tests::Compositor;
-    use crate::tracker::tests as compositor;
+    use crate::testing::Compositor;
 
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-    fn answer(command: &str) -> String {
-        match command {
-            "j/monitors" => compositor::MONITORS.into(),
-            "j/workspaces" => compositor::WORKSPACES.into(),
-            "j/clients" => compositor::CLIENTS.into(),
-            "j/activeworkspace" => compositor::ACTIVE_WORKSPACE.into(),
-            "j/activewindow" => compositor::ACTIVE_WINDOW.into(),
-            _ => "ok".into(),
-        }
-    }
+    use crate::testing::fixture as answer;
 
     /// A bar in miniature: the focused workspace's name and what a request
     /// answered, with every event heard.

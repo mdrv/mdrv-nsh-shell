@@ -217,102 +217,13 @@ impl EventStream {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::io::Write;
     use std::os::unix::net::UnixListener;
-    use std::path::Path;
     use std::thread;
     use std::time::Instant;
 
     use super::*;
 
-    /// A compositor for tests: the two sockets in a temporary directory,
-    /// `answer` answering each request.
-    pub(crate) struct Compositor {
-        dir: tempfile::TempDir,
-        pub(crate) sockets: Sockets,
-        requests: UnixListener,
-        events: UnixListener,
-        clients: Vec<UnixStream>,
-    }
-
-    impl Compositor {
-        pub(crate) fn start(answer: impl Fn(&str) -> String + Send + 'static) -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let sockets = Sockets::in_dir(dir.path());
-            let requests = UnixListener::bind(&sockets.requests).unwrap();
-            let events = UnixListener::bind(&sockets.events).unwrap();
-            events.set_nonblocking(true).unwrap();
-            let compositor = Self {
-                dir,
-                sockets,
-                requests,
-                events,
-                clients: Vec::new(),
-            };
-            compositor.serve(answer);
-            compositor
-        }
-
-        /// Hangs up on every event client and listens again at the same
-        /// paths, as a compositor restarting does.
-        pub(crate) fn restart(&mut self, answer: impl Fn(&str) -> String + Send + 'static) {
-            self.hang_up();
-            self.clients.clear();
-            let _ = std::fs::remove_file(&self.sockets.requests);
-            let _ = std::fs::remove_file(&self.sockets.events);
-            self.requests = UnixListener::bind(&self.sockets.requests).unwrap();
-            self.events = UnixListener::bind(&self.sockets.events).unwrap();
-            self.events.set_nonblocking(true).unwrap();
-            self.serve(answer);
-        }
-
-        fn serve(&self, answer: impl Fn(&str) -> String + Send + 'static) {
-            let requests = self.requests.try_clone().unwrap();
-            thread::spawn(move || {
-                for mut stream in requests.incoming().flatten() {
-                    // As the compositor reads a request: once, however
-                    // much of it came.
-                    let mut buffer = [0; 1024];
-                    if let Ok(size) = stream.read(&mut buffer) {
-                        let command = String::from_utf8_lossy(&buffer[..size]).into_owned();
-                        let _ = stream.write_all(answer(&command).as_bytes());
-                    }
-                }
-            });
-        }
-
-        /// Writes `lines` to every event client connected.
-        pub(crate) fn emit(&mut self, lines: &str) {
-            while let Ok((client, _)) = self.events.accept() {
-                self.clients.push(client);
-            }
-            for client in &mut self.clients {
-                let _ = client.write_all(lines.as_bytes());
-            }
-        }
-
-        /// Hangs up on every event client, as a compositor stopping does.
-        pub(crate) fn hang_up(&self) {
-            for client in &self.clients {
-                let _ = client.shutdown(std::net::Shutdown::Both);
-            }
-        }
-
-        /// The directory the sockets are in.
-        pub(crate) fn dir(&self) -> &Path {
-            self.dir.path()
-        }
-
-        /// Whether every event client hung up, as one does when it stops
-        /// reading.
-        pub(crate) fn event_clients_closed(&mut self) -> bool {
-            self.emit("");
-            let mut byte = [0];
-            self.clients.iter_mut().all(|client| {
-                client.set_nonblocking(true).is_ok() && matches!(client.read(&mut byte), Ok(0))
-            })
-        }
-    }
+    use crate::testing::Compositor;
 
     fn canned(command: &str) -> String {
         match command {
