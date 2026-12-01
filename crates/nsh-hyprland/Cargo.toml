@@ -1,0 +1,25 @@
+[package]
+name = "nsh-hyprland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Hyprland for nsh apps: workspaces, windows and monitors as signals, the compositor's events, and a way to ask it anything"
+keywords = ["nsh", "nshm", "hyprland", "wayland"]
+categories = ["gui"]
+
+[dependencies]
+nsh-core.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+nsh-engine.workspace = true
+nsh-macros.workspace = true
+nsh-testing.workspace = true
+tempfile = "3"
+
+[lints.rust]
+missing_docs = "warn"
+unreachable_pub = "deny"

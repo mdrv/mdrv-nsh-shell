@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/nsh-hyprland"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+
+[workspace.dependencies]
+# The fork's checkout, expected next to this workspace: its layer shell
+# support is what the shell's windows need. Point these elsewhere when it
+# lives somewhere else.
+nsh-core = { path = "../nsh/crates/nsh-core" }
+nsh-base = { path = "../nsh/crates/nsh-base" }
+nsh-engine = { path = "../nsh/crates/nsh-engine" }
+nsh-macros = { path = "../nsh/crates/nsh-macros" }
+nsh-testing = { path = "../nsh/crates/nsh-testing" }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[profile.dev]
+debug = "line-tables-only"
