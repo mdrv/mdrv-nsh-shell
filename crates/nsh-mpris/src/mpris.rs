@@ -1,12 +1,10 @@
 //! MPRIS as nsh signals: the players on the session bus, and the calls a
 //! bar makes on them.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::rc::Rc;
-use std::task::{Context, Poll};
 
 use nsh_core::prelude::*;
+use nsh_dbus::Deliver;
 
 use crate::Error;
 use crate::bus::{self, Update};
@@ -20,8 +18,18 @@ struct Ui {
 }
 
 impl Ui {
-    fn set(&self, players: Vec<Player>) {
-        self.players.set(players);
+    fn deliver(&self, update: Update) {
+        match update {
+            Update::Connected(players) => {
+                self.players.set(players);
+                self.connected.set(true);
+            }
+            Update::Players(players) => self.players.set(players),
+            Update::Gone => {
+                self.players.set(Vec::new());
+                self.connected.set(false);
+            }
+        }
     }
 }
 
@@ -80,14 +88,21 @@ impl Mpris {
 
     fn start(address: Option<String>) -> Result<Self, Error> {
         let (sender, receiver) = nsh_service::channel();
-        let stop = run_events(address.clone(), sender)?;
+        let stop = nsh_dbus::follow(
+            "nsh-mpris",
+            address.clone(),
+            |address, sender, stopped| Box::pin(bus::listen(address, sender, stopped)),
+            Update::Gone,
+            sender,
+        )?;
         let ui = Ui {
             connected: signal(false),
             players: signal(Vec::new()),
         };
+        let apply_ui = ui.clone();
         let task = spawn(Deliver {
             receiver,
-            ui: ui.clone(),
+            apply: Rc::new(move |update| apply_ui.deliver(update)),
             stop,
         });
         let active = Self::pick(ui.players);
@@ -222,82 +237,6 @@ impl Mpris {
         Ok(())
     }
 }
-
-/// The engine thread's side: takes what the listener learned and sets
-/// the signals. Dropping it stops the listener.
-struct Deliver {
-    receiver: nsh_service::Receiver<Update>,
-    ui: Ui,
-    stop: nsh_service::Stop,
-}
-
-impl Deliver {
-    fn deliver(&self, update: Update) {
-        match update {
-            Update::Connected(players) => {
-                self.ui.set(players);
-                self.ui.connected.set(true);
-            }
-            Update::Players(players) => self.ui.set(players),
-            Update::Gone => {
-                self.ui.set(Vec::new());
-                self.ui.connected.set(false);
-            }
-        }
-    }
-}
-
-impl Future for Deliver {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let this = self.get_mut();
-        loop {
-            match this.receiver.poll_next(cx) {
-                Poll::Ready(Some(update)) => this.deliver(update),
-                Poll::Ready(None) => return Poll::Ready(()),
-                Poll::Pending => return Poll::Pending,
-            }
-        }
-    }
-}
-
-impl Drop for Deliver {
-    fn drop(&mut self) {
-        self.stop.stop();
-    }
-}
-
-/// Starts the thread that follows the bus, trying again when it goes.
-fn run_events(
-    address: Option<String>,
-    sender: nsh_service::Sender<Update>,
-) -> std::io::Result<nsh_service::Stop> {
-    nsh_service::Stop::spawn("nsh-mpris", move |stop| {
-        let mut backoff = nsh_service::Backoff::new(BACKOFF_START, BACKOFF_MAX);
-        while !stop.stopped() {
-            let held = std::time::Instant::now();
-            let outcome =
-                async_io::block_on(bus::listen(address.as_deref(), &sender, &|| stop.stopped()));
-            match outcome {
-                Ok(()) => break,
-                Err(error) => log::warn!("MPRIS: the session bus went away: {error}"),
-            }
-            if held.elapsed() >= std::time::Duration::from_secs(1) {
-                backoff.reset();
-            }
-            sender.send(Update::Gone);
-            if stop.sleep(backoff.wait()) {
-                break;
-            }
-        }
-        sender.close();
-    })
-}
-
-/// How long to wait before asking the bus again, first and at most.
-const BACKOFF_START: std::time::Duration = std::time::Duration::from_millis(200);
-const BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[cfg(test)]
 mod tests {

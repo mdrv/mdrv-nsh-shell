@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use nsh_dbus::decode::{boolean, micros, number, string, strings};
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 use crate::model::{LoopStatus, Metadata, Playback, Player};
@@ -39,54 +40,6 @@ pub(crate) fn loop_status(value: &Value<'_>) -> Option<LoopStatus> {
         },
         _ => None,
     }
-}
-
-/// A boolean.
-pub(crate) fn boolean(value: &Value<'_>) -> Option<bool> {
-    match value {
-        Value::Bool(b) => Some(*b),
-        _ => None,
-    }
-}
-
-/// A number, from any of the integer and floating types.
-pub(crate) fn number(value: &Value<'_>) -> Option<f64> {
-    match value {
-        Value::U8(v) => Some(f64::from(*v)),
-        Value::U16(v) => Some(f64::from(*v)),
-        Value::U32(v) => Some(f64::from(*v)),
-        Value::U64(v) => Some(*v as f64),
-        Value::I16(v) => Some(f64::from(*v)),
-        Value::I32(v) => Some(f64::from(*v)),
-        Value::I64(v) => Some(*v as f64),
-        Value::F64(v) => Some(*v),
-        _ => None,
-    }
-}
-
-/// A string from a string or an object path.
-pub(crate) fn string(value: &Value<'_>) -> Option<String> {
-    match value {
-        Value::Str(s) => Some(s.as_str().to_owned()),
-        Value::ObjectPath(p) => Some(p.as_str().to_owned()),
-        _ => None,
-    }
-}
-
-/// Strings from an array of strings, or the one string some players send.
-pub(crate) fn strings(value: &Value<'_>) -> Vec<String> {
-    match value {
-        Value::Array(items) => items.iter().filter_map(string).collect(),
-        Value::Str(s) => vec![s.as_str().to_owned()],
-        _ => Vec::new(),
-    }
-}
-
-/// A duration from microseconds (`mpris:length`, `Position`).
-pub(crate) fn micros(value: &Value<'_>) -> Option<Duration> {
-    number(value)
-        .filter(|v| *v >= 0.0)
-        .map(|v| Duration::from_micros(v as u64))
 }
 
 /// The track's metadata from its `a{sv}`.

@@ -14,10 +14,8 @@ log.workspace = true
 thiserror.workspace = true
 async-io = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-zbus = { version = "5.19", default-features = false, features = [
-  "async-io",
-  "blocking-api",
-] }
+zbus = { workspace = true }
+nsh-dbus = { path = "../nsh-dbus" }
 
 [dev-dependencies]
 nsh-engine.workspace = true

@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["bar", "crates/nsh-hyprland", "crates/nsh-mpris", "crates/nsh-service"]
+members = [
+    "bar",
+    "crates/nsh-dbus",
+    "crates/nsh-hyprland",
+    "crates/nsh-mpris",
+    "crates/nsh-service",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,6 +30,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 [profile.dev]
 debug = "line-tables-only"

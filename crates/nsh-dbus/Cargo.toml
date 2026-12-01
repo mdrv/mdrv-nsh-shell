@@ -1,0 +1,22 @@
+[package]
+name = "nsh-dbus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "What the D-Bus service modules share: connections, property values, change signals"
+
+[dependencies]
+async-io = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+log = { workspace = true }
+nsh-service = { path = "../nsh-service" }
+thiserror = { workspace = true }
+zbus = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints.rust]
+missing_docs = "warn"
+unreachable_pub = "deny"

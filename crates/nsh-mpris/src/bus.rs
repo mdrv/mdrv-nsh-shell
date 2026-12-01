@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use std::str::FromStr;
-
 use futures_util::{FutureExt, StreamExt};
+use nsh_dbus::Error;
 use zbus::zvariant::OwnedValue;
 use zbus::{MatchRule, Message, MessageStream};
 
-use crate::Error;
+use nsh_dbus::{Bus, Changed, connect, properties_changed};
+
 use crate::decode;
 use crate::model::{PATH, PLAYER, ROOT};
 use crate::tracker::Tracker;
@@ -39,13 +39,9 @@ const POSITION_EVERY: u32 = 4;
 pub(crate) async fn listen(
     address: Option<&str>,
     sender: &nsh_service::Sender<Update>,
-    stopped: &dyn Fn() -> bool,
+    stopped: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), Error> {
-    let builder = match address {
-        Some(address) => zbus::connection::Builder::address(zbus::Address::from_str(address)?),
-        None => zbus::connection::Builder::session(),
-    }?;
-    let conn = builder.build().await?;
+    let conn = connect(address, Bus::Session).await?;
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
 
     let mut tracker = Tracker::new();
@@ -124,10 +120,10 @@ pub(crate) async fn listen(
                 let Some(sender_name) = message.header().sender().and_then(|s| unique.get(s.as_str())) else {
                     continue;
                 };
-                let Ok((interface, changed, invalidated)) = message.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() else {
+                let Some(Changed { interface, changed, invalidated, .. }) = properties_changed(&message)
+                else {
                     continue;
                 };
-                let changed: Vec<(String, OwnedValue)> = changed.into_iter().collect();
                 let sender_name = sender_name.clone();
                 if tracker.changed(&sender_name, &interface, &changed, &invalidated) {
                     sender.send(Update::Players(tracker.players().to_vec()));
@@ -168,14 +164,8 @@ async fn read(
     conn: &zbus::Connection,
     name: &str,
 ) -> Result<(HashMap<String, OwnedValue>, HashMap<String, OwnedValue>), Error> {
-    let props = zbus::fdo::PropertiesProxy::builder(conn)
-        .destination(name)?
-        .path(PATH)?
-        .cache_properties(zbus::proxy::CacheProperties::No)
-        .build()
-        .await?;
-    let root = props.get_all(ROOT.try_into().unwrap()).await?;
-    let player = props.get_all(PLAYER.try_into().unwrap()).await?;
+    let root = nsh_dbus::all(conn, name, PATH, ROOT).await?;
+    let player = nsh_dbus::all(conn, name, PATH, PLAYER).await?;
     Ok((root, player))
 }
 
@@ -197,9 +187,8 @@ async fn refresh_positions(conn: &zbus::Connection, tracker: &mut Tracker, _now:
     }
 }
 
-/// One call on a player, on a connection of its own: the caller runs
-/// off the engine thread (`blocking`), and a connection costs a
-/// handshake, which a bar can pay per press but not per frame.
+/// One call on a player, on a connection of its own (see
+/// [`nsh_dbus::call`]): a player that is gone says so by name.
 pub(crate) fn call<
     B: zbus::zvariant::DynamicType + zbus::export::serde::Serialize + std::fmt::Debug,
 >(
@@ -207,21 +196,13 @@ pub(crate) fn call<
     player: &str,
     method: &str,
     body: &B,
-) -> Result<Message, Error> {
-    let builder = match address {
-        Some(address) => {
-            zbus::blocking::connection::Builder::address(zbus::Address::from_str(address)?)
-        }
-        None => zbus::blocking::connection::Builder::session(),
-    }?;
-    let conn = builder.build()?;
-    let proxy = zbus::blocking::Proxy::new(&conn, player, PATH, PLAYER)?;
-    match proxy.call_method(method, body) {
+) -> Result<Message, crate::Error> {
+    match nsh_dbus::call(address, Bus::Session, player, PATH, PLAYER, method, body) {
         Ok(reply) => Ok(reply),
-        Err(zbus::Error::MethodError(name, _, _)) if gone(&name) => Err(Error::PlayerGone {
+        Err(zbus::Error::MethodError(name, _, _)) if gone(&name) => Err(crate::Error::PlayerGone {
             player: player.to_owned(),
         }),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(crate::Error::Bus(error.into())),
     }
 }
 

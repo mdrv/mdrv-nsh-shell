@@ -10,18 +10,10 @@ pub enum Error {
     /// nothing.
     #[error("no session bus: {0}")]
     NoSessionBus(String),
-    /// The bus refused, broke, or the player answered an error.
+    /// The session bus refused, broke or went away, or a call on it
+    /// failed.
     #[error(transparent)]
-    Bus(#[from] zbus::Error),
-    /// `org.freedesktop.DBus` answered an error (no such name, ...).
-    #[error(transparent)]
-    Fdo(#[from] zbus::fdo::Error),
-    /// The listener's thread did not start.
-    #[error("the listener's thread did not start: {0}")]
-    Thread(#[from] std::io::Error),
-    /// The bus went away under the listener.
-    #[error("the session bus went away")]
-    BusEnded,
+    Bus(#[from] nsh_dbus::Error),
     /// The player answered the call with an error.
     #[error("{player} refused {method}")]
     Refused {
@@ -47,6 +39,9 @@ pub enum Error {
     /// The engine ended before the call did.
     #[error("cancelled")]
     Cancelled,
+    /// The listener's thread did not start.
+    #[error("the listener's thread did not start: {0}")]
+    Thread(#[from] std::io::Error),
 }
 
 impl Error {
@@ -54,10 +49,8 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NoSessionBus(_) => "no-session-bus",
-            Self::Bus(_) => "bus",
-            Self::Fdo(_) => "bus",
+            Self::Bus(error) => error.code(),
             Self::Thread(_) => "thread",
-            Self::BusEnded => "bus-ended",
             Self::Refused { .. } => "refused",
             Self::PlayerGone { .. } => "player-gone",
             Self::BadProperty { .. } => "bad-property",

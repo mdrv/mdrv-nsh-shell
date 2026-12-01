@@ -2796,6 +2796,7 @@ dependencies = [
  "nsh-mpris",
  "nsh-platform-linux",
  "nsh-testing",
+ "nsh-upower",
  "serde_json",
  "tempfile",
 ]
@@ -3028,6 +3029,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-dbus"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "futures-util",
+ "log",
+ "nsh-service",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zbus",
+]
+
+[[package]]
 name = "nsh-engine"
 version = "0.7.1"
 dependencies = [
@@ -3119,6 +3133,7 @@ dependencies = [
  "futures-util",
  "log",
  "nsh-core",
+ "nsh-dbus",
  "nsh-engine",
  "nsh-macros",
  "nsh-service",
@@ -3192,6 +3207,24 @@ dependencies = [
  "thiserror 2.0.21",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "nsh-upower"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "futures-util",
+ "log",
+ "nsh-core",
+ "nsh-dbus",
+ "nsh-engine",
+ "nsh-macros",
+ "nsh-service",
+ "nsh-testing",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zbus",
 ]
 
 [[package]]
