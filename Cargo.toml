@@ -6,6 +6,7 @@ members = [
     "crates/nsh-hyprland",
     "crates/nsh-mpris",
     "crates/nsh-service",
+    "crates/nsh-upower",
 ]
 
 [workspace.package]

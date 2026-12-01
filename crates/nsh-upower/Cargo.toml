@@ -1,0 +1,32 @@
+[package]
+name = "nsh-upower"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "UPower as nsh signals: the battery, the lid, the power source"
+keywords = ["nshm", "upower", "dbus", "battery"]
+
+[dependencies]
+log = { workspace = true }
+nsh-core = { workspace = true }
+nsh-dbus = { path = "../nsh-dbus" }
+nsh-service = { path = "../nsh-service" }
+thiserror = { workspace = true }
+async-io = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+zbus = { workspace = true }
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+nsh-engine = { workspace = true }
+nsh-macros = { workspace = true }
+nsh-testing = { workspace = true }
+
+[features]
+# A daemon that answers like UPower, for apps' tests.
+testing = ["dep:tempfile"]
+
+[lints.rust]
+missing_docs = "warn"
+unreachable_pub = "deny"
