@@ -447,15 +447,38 @@ fn reveal(shown: Signal<bool>, side: Signal<Side>) -> impl IntoElement {
     window_el()
         .id("reveal")
         .kind(WindowKind::Panel)
-        .attributes(move || layer(placed.get().anchor()))
+        // Both axes at the sliver's thickness: along the edge the anchor
+        // turns the default into the screen's extent, across it GTK then
+        // knows the width from the start instead of its own 200-pt floor,
+        // which once stuck after a remap to a vertical edge.
+        .default_size(nsh_core::geometry::size(
+            nsh_core::geometry::px(REVEAL),
+            nsh_core::geometry::px(REVEAL),
+        ))
+        .attributes(move || {
+            let mut attributes = layer(placed.get().anchor());
+            // A floor on both axes: after a remap onto a vertical edge
+            // GTK keeps its 200-pt default width otherwise, because
+            // nothing in the sliver tells it how wide it is.
+            attributes.min_size = Some(Some(nsh_core::geometry::size(
+                nsh_core::geometry::px(REVEAL),
+                nsh_core::geometry::px(REVEAL),
+            )));
+            attributes
+        })
         .open(true)
         .content(move || {
-            let sliver = view().on_press(move || {
-                if shown.get() {
-                    return;
-                }
-                shown.set(true)
-            });
+            // A nearly invisible wash: a window with nothing to paint never
+            // gets a buffer to commit, and the compositor never maps it —
+            // which once made the bar unrecoverable after hiding.
+            let sliver = view()
+                .on_press(move || {
+                    if shown.get() {
+                        return;
+                    }
+                    shown.set(true)
+                })
+                .bg(theme::bar(0.02));
             if sized.get().vertical() {
                 sliver.w(px(REVEAL)).h_full()
             } else {
