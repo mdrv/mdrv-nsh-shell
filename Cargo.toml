@@ -5,6 +5,7 @@ members = [
     "crates/nsh-dbus",
     "crates/nsh-hyprland",
     "crates/nsh-mpris",
+    "crates/nsh-osk",
     "crates/nsh-service",
     "crates/nsh-tray",
     "crates/nsh-upower",

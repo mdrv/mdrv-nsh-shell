@@ -1,0 +1,33 @@
+[package]
+name = "nsh-osk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "An on-screen keyboard for nsh apps: the keys, their keymap, and a virtual keyboard over Wayland."
+keywords = ["nshm", "osk", "keyboard", "wayland"]
+publish = false
+
+[dependencies]
+log.workspace = true
+nsh-core.workspace = true
+nsh-service = { path = "../nsh-service" }
+thiserror.workspace = true
+xkbcommon = { version = "0.8", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+memfd = "0.6"
+rustix = { version = "1", default-features = false, features = ["std", "time"] }
+wayland-client = { version = "0.31", default-features = false, features = ["system"] }
+wayland-protocols-misc = { version = "0.3", default-features = false, features = ["client"] }
+
+[dev-dependencies]
+nsh-engine.workspace = true
+nsh-macros.workspace = true
+nsh-testing.workspace = true
+
+[features]
+testing = []
+
+[lints.rust]
+missing_docs = "warn"
+unreachable_pub = "deny"

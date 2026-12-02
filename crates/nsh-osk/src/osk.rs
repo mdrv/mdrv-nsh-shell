@@ -1,0 +1,439 @@
+//! The keyboard as the app sees it: what it shows, and where its keys go.
+//!
+//! [`Osk`] is the keyboard. It keeps what the app draws by (whether it is shown, its
+//! page, its shift latch) as signals, and turns a touch on a key into the device's
+//! events through the keyboard's hand, in the order the keys were touched. The events
+//! leave through a [`Wire`]: the compositor's virtual keyboard, or whatever an app's
+//! test puts there.
+
+use std::cell::RefCell;
+use std::fmt;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use nsh_core::prelude::*;
+use nsh_service::Deliver;
+
+use crate::error::Error;
+use crate::input::{Event, Input, REPEAT_EVERY};
+use crate::keymap::Keymap;
+use crate::layout::{Action, Layout, Output, Page};
+
+/// Where the keyboard's events go.
+pub trait Wire: fmt::Debug {
+    /// Take the events of a touch, in order.
+    fn send(&mut self, events: &[Event]);
+
+    /// Whether the events reach a compositor now.
+    fn connected(&self) -> bool {
+        true
+    }
+}
+
+/// What the keyboard's thread tells the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Update {
+    /// The compositor took the keyboard and its keymap.
+    Connected,
+    /// The compositor is gone; the thread comes back on its own.
+    Gone,
+}
+
+/// The keyboard's signals, as the app reads them.
+#[derive(Clone)]
+struct Ui {
+    shown: Signal<bool>,
+    page: Signal<Page>,
+    shift: Signal<bool>,
+    connected: Signal<bool>,
+}
+
+/// The on-screen keyboard.
+pub struct Osk {
+    inner: Rc<Inner>,
+}
+
+struct Inner {
+    layout: Layout,
+    ui: Ui,
+    input: Rc<RefCell<Input>>,
+    wire: Rc<RefCell<Box<dyn Wire>>>,
+    _ticker: Spawned<()>,
+    _task: Option<Spawned<()>>,
+}
+
+impl Clone for Osk {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Rc::clone(&self.inner),
+        }
+    }
+}
+
+impl fmt::Debug for Osk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Osk")
+            .field("shown", &self.inner.ui.shown.get_untracked())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Osk {
+    /// The default layout's keyboard, typing on the compositor's virtual keyboard.
+    pub fn connect() -> Result<Self, Error> {
+        Self::start(Layout::default())
+    }
+
+    /// A keyboard with this layout, typing on the compositor's virtual keyboard.
+    pub fn start(layout: Layout) -> Result<Self, Error> {
+        let keymap = Arc::new(Keymap::new(&layout)?);
+        let (updates, receiver) = nsh_service::channel();
+        let (sender, inbox) = std::sync::mpsc::channel();
+        let connected = Arc::new(AtomicBool::new(false));
+        // The keyboard's hand reads the keymap for its keycodes, as the thread does.
+        let hand_keymap = Arc::clone(&keymap);
+        let stop = nsh_service::Stop::spawn("nsh-osk", move |stop| {
+            linux::run(keymap, inbox, updates, stop)
+        })?;
+        let ui = Ui {
+            shown: signal(false),
+            page: signal(Page::Letters),
+            shift: signal(false),
+            connected: signal(false),
+        };
+        let apply_ui = ui.clone();
+        let task = spawn(Deliver {
+            receiver,
+            apply: Rc::new(move |update| {
+                apply_ui.connected.set(matches!(update, Update::Connected))
+            }),
+            stop,
+        });
+        let wire = VirtualWire { sender, connected };
+        Ok(Self::assembled(
+            layout,
+            ui,
+            hand_keymap,
+            Rc::new(RefCell::new(Box::new(wire) as Box<dyn Wire>)),
+            Some(task),
+        ))
+    }
+
+    fn assembled(
+        layout: Layout,
+        ui: Ui,
+        keymap: Arc<Keymap>,
+        wire: Rc<RefCell<Box<dyn Wire>>>,
+        task: Option<Spawned<()>>,
+    ) -> Self {
+        let input = Rc::new(RefCell::new(Input::new(keymap)));
+        let ticker = {
+            let (input, wire) = (Rc::clone(&input), Rc::clone(&wire));
+            set_interval(REPEAT_EVERY, move || {
+                let events = input.borrow_mut().tick(Instant::now());
+                send(&wire, &events);
+            })
+        };
+        Self {
+            inner: Rc::new(Inner {
+                layout,
+                ui,
+                input,
+                wire,
+                _ticker: ticker,
+                _task: task,
+            }),
+        }
+    }
+
+    /// The keyboard's layout.
+    pub fn layout(&self) -> &Layout {
+        &self.inner.layout
+    }
+
+    /// Whether the keyboard is shown.
+    pub fn shown(&self) -> ReadSignal<bool> {
+        self.inner.ui.shown.read_only()
+    }
+
+    /// The page the keyboard shows.
+    pub fn page(&self) -> ReadSignal<Page> {
+        self.inner.ui.page.read_only()
+    }
+
+    /// Whether the shift is latched for the next key.
+    pub fn shift(&self) -> ReadSignal<bool> {
+        self.inner.ui.shift.read_only()
+    }
+
+    /// Whether the keys reach a compositor now.
+    pub fn connected(&self) -> ReadSignal<bool> {
+        self.inner.ui.connected.read_only()
+    }
+
+    /// Show the keyboard.
+    pub fn show(&self) {
+        self.inner.ui.shown.set(true);
+    }
+
+    /// Hide the keyboard: what is held goes up, and the shift and the page reset.
+    pub fn hide(&self) {
+        let events = self.inner.input.borrow_mut().reset();
+        send(&self.inner.wire, &events);
+        self.inner.ui.shift.set(false);
+        self.inner.ui.page.set(Page::Letters);
+        self.inner.ui.shown.set(false);
+    }
+
+    /// Show the keyboard, or hide it.
+    pub fn toggle(&self) {
+        if self.inner.ui.shown.get_untracked() {
+            self.hide();
+        } else {
+            self.show();
+        }
+    }
+
+    /// A key went down under a touch. A page's switch releases what is held and clears
+    /// the shift: the next touch is on another page. The hide key hides the keyboard.
+    pub fn press(&self, output: Output) {
+        if output.action() == Some(Action::Hide) {
+            self.hide();
+            return;
+        }
+        let page = match output.action() {
+            Some(Action::Symbols) => Some(Page::Symbols),
+            Some(Action::Letters) => Some(Page::Letters),
+            _ => None,
+        };
+        let events = {
+            let mut input = self.inner.input.borrow_mut();
+            if page.is_some() {
+                input.reset()
+            } else {
+                input.press(output, Instant::now())
+            }
+        };
+        send(&self.inner.wire, &events);
+        if let Some(page) = page {
+            self.inner.ui.page.set(page);
+        }
+        self.inner.ui.shift.set(self.inner.input.borrow().shift());
+    }
+
+    /// The touched key went up.
+    pub fn release(&self) {
+        let events = self.inner.input.borrow_mut().release();
+        send(&self.inner.wire, &events);
+        self.inner.ui.shift.set(self.inner.input.borrow().shift());
+    }
+}
+
+fn send(wire: &Rc<RefCell<Box<dyn Wire>>>, events: &[Event]) {
+    if !events.is_empty() {
+        wire.borrow_mut().send(events);
+    }
+}
+
+/// The compositor's virtual keyboard: the keyboard's thread sends what it is given.
+struct VirtualWire {
+    sender: std::sync::mpsc::Sender<Vec<Event>>,
+    connected: Arc<AtomicBool>,
+}
+
+impl fmt::Debug for VirtualWire {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VirtualWire")
+            .field("connected", &self.connected())
+            .finish()
+    }
+}
+
+impl Wire for VirtualWire {
+    fn send(&mut self, events: &[Event]) {
+        // A thread that is gone is gone with the keyboard: nothing typed is lost.
+        let _ = self.sender.send(events.to_vec());
+    }
+
+    fn connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod linux;
+
+#[cfg(not(target_os = "linux"))]
+mod linux {
+    //! No virtual keyboard off Linux: the thread has nothing to send, and the keyboard
+    //! never reaches a compositor.
+    use std::{sync::Arc, time::Duration};
+
+    use nsh_service::{Receiver, Sender, Stop};
+
+    use crate::{input::Event, keymap::Keymap, osk::Update};
+
+    /// The thread that has no compositor to reach: it ends when it is stopped.
+    pub(super) fn run(
+        _: Arc<Keymap>,
+        _: std::sync::mpsc::Receiver<Vec<Event>>,
+        updates: Sender<Update>,
+        stop: Stop,
+    ) {
+        while !stop.sleep(Duration::from_secs(3600)) {}
+        updates.close();
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    //! A keyboard over a wire of the app's test, with no compositor behind it.
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use nsh_core::prelude::*;
+
+    use super::{Osk, Ui, Wire};
+    use crate::keymap::Keymap;
+    use crate::layout::{Layout, Page};
+
+    /// A wire that keeps what it is given, for the test to read.
+    #[derive(Debug, Clone, Default)]
+    pub struct Recording(pub std::sync::Arc<std::sync::Mutex<Vec<crate::input::Event>>>);
+
+    impl Wire for Recording {
+        fn send(&mut self, events: &[crate::input::Event]) {
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend_from_slice(events);
+        }
+    }
+
+    /// A recording wire, and what it has heard so far.
+    pub fn recording() -> (
+        Recording,
+        std::sync::Arc<std::sync::Mutex<Vec<crate::input::Event>>>,
+    ) {
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        (Recording(std::sync::Arc::clone(&heard)), heard)
+    }
+
+    /// The default layout's keyboard over a wire of the test's.
+    pub fn over(wire: Box<dyn Wire>) -> Osk {
+        over_with(wire, Layout::default())
+    }
+
+    /// A keyboard with this layout over a wire of the test's.
+    pub fn over_with(wire: Box<dyn Wire>, layout: Layout) -> Osk {
+        let keymap = Arc::new(Keymap::new(&layout).expect("the test's layout compiles"));
+        let ui = Ui {
+            shown: signal(false),
+            page: signal(Page::Letters),
+            shift: signal(false),
+            connected: signal(true),
+        };
+        Osk::assembled(layout, ui, keymap, Rc::new(RefCell::new(wire)), None)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
+
+    use nsh_testing::Headless;
+
+    use super::*;
+    use crate::testing::{over, recording};
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    type Heard = Arc<Mutex<Vec<Event>>>;
+
+    static HEARD: OnceLock<Heard> = OnceLock::new();
+
+    #[component]
+    fn Probe() -> impl IntoElement {
+        let (wire, heard) = recording();
+        let _ = HEARD.set(Arc::clone(&heard));
+        let osk = Rc::new(over(Box::new(wire)));
+        let (shown, page, shift) = (osk.shown(), osk.page(), osk.shift());
+        let keys: [Rc<Osk>; 5] = std::array::from_fn(|_| Rc::clone(&osk));
+        let [show, hide, a, shift_key, symbols] = keys;
+        view()
+            .flex_col()
+            .child(text(move || {
+                format!("{}|{}|{}", shown.get(), page.get(), shift.get())
+            }))
+            .child(view().child(text("Show")).on_press(move || show.show()))
+            .child(view().child(text("Hide")).on_press(move || hide.hide()))
+            .child(
+                view()
+                    .child(text("Shift"))
+                    .on_press(move || shift_key.press(Output::Action(Action::Shift))),
+            )
+            .child(
+                view()
+                    .child(text("a"))
+                    .on_press(move || a.press(Output::Char('a'))),
+            )
+            .child(
+                view()
+                    .child(text("123"))
+                    .on_press(move || symbols.press(Output::Action(Action::Symbols))),
+            )
+    }
+
+    #[test]
+    fn a_touch_on_a_key_reaches_the_wire_and_the_page_follows() {
+        let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            Probe,
+        >()))
+        .unwrap();
+        app.first_render().unwrap();
+        let heard = || {
+            HEARD
+                .get()
+                .unwrap()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+        };
+        app.wait_for_within("false|abc|false", WAIT).unwrap();
+        app.press("Show").unwrap();
+        app.press("Shift").unwrap();
+        app.wait_for_within("true|abc|true", WAIT).unwrap();
+        assert_eq!(heard(), vec![Event::Shift(true)]);
+        app.press("a").unwrap();
+        app.wait_for_within("true|abc|false", WAIT).unwrap();
+        let a = crate::Keymap::new(&Layout::default())
+            .unwrap()
+            .code(&Output::Char('a'))
+            .unwrap()
+            .raw();
+        assert_eq!(
+            heard(),
+            vec![
+                Event::Shift(true),
+                Event::Key {
+                    code: a,
+                    down: true
+                },
+                Event::Key {
+                    code: a,
+                    down: false
+                },
+                Event::Shift(false),
+            ]
+        );
+        app.press("123").unwrap();
+        app.wait_for_within("true|123|false", WAIT).unwrap();
+        app.press("Hide").unwrap();
+        app.wait_for_within("false|abc|false", WAIT).unwrap();
+    }
+}
