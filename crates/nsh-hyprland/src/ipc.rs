@@ -111,6 +111,56 @@ pub fn request(sockets: &Sockets, command: &str) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&answer).into_owned())
 }
 
+/// How an instance takes its dispatches. Hyprland from 0.55 running a Lua
+/// config (`configProvider: lua` in its `systeminfo`) reads what follows
+/// `dispatch` on the socket as a Lua expression, and the old string form
+/// of a dispatch is gone there; an instance with the usual Hyprlang config
+/// still takes `dispatch workspace 2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Provider {
+    /// The dispatch is the string `hyprctl` writes.
+    #[default]
+    Hyprlang,
+    /// The dispatch is a Lua expression: `hl.dsp.focus(...)` and friends.
+    Lua,
+}
+
+/// Asks the instance how it takes its dispatches, from its `systeminfo`.
+/// One that does not answer is taken for the usual Hyprlang kind.
+pub(crate) fn provider(sockets: &Sockets) -> Provider {
+    let Ok(info) = request(sockets, "systeminfo") else {
+        return Provider::Hyprlang;
+    };
+    for line in info.lines() {
+        let Some(value) = line.strip_prefix("configProvider:") else {
+            continue;
+        };
+        if value.trim() == "lua" {
+            return Provider::Lua;
+        }
+    }
+    Provider::Hyprlang
+}
+
+/// `s` as a Lua short string literal: quoted, with the quotes,
+/// backslashes and control characters escaped.
+pub(crate) fn lua_quote(s: &str) -> String {
+    let mut quoted = String::with_capacity(s.len() + 2);
+    quoted.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            c if (c as u32) < 0x20 => quoted.push_str(&format!("\\{:03}", c as u32)),
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
 /// Asks the JSON request `command` (written without its `j/`) and decodes
 /// its answer.
 pub fn request_json<T: serde::de::DeserializeOwned>(
@@ -261,6 +311,29 @@ pub(crate) mod tests {
         let error = request_json::<crate::Monitor>(&compositor.sockets, "splash").unwrap_err();
         assert_eq!(error.code(), "bad-json");
         assert!(error.to_string().contains("splash"));
+    }
+
+    #[test]
+    fn an_instance_says_what_it_takes_its_dispatches_as() {
+        let lua = Compositor::start(|command| match command {
+            "systeminfo" => "config by something\nconfigProvider: lua\n".into(),
+            _ => "no such command".into(),
+        });
+        assert_eq!(provider(&lua.sockets), Provider::Lua);
+        let hyprlang = Compositor::start(|command| match command {
+            "systeminfo" => "configProvider: hyprlang\n".into(),
+            _ => "no such command".into(),
+        });
+        assert_eq!(provider(&hyprlang.sockets), Provider::Hyprlang);
+        let silent = Compositor::start(|_| "no such command".into());
+        assert_eq!(provider(&silent.sockets), Provider::Hyprlang);
+    }
+
+    #[test]
+    fn a_lua_string_literal_carries_its_marks_and_controls() {
+        assert_eq!(lua_quote("2"), "\"2\"");
+        assert_eq!(lua_quote("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
+        assert_eq!(lua_quote("\u{1}"), "\"\\001\"");
     }
 
     #[test]

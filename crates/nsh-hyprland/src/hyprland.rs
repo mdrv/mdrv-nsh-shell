@@ -100,6 +100,9 @@ pub struct Hyprland {
 
 struct Inner {
     sockets: Sockets,
+    /// What the instance takes its dispatches as, asked once at the
+    /// connection ([`ipc::provider`]).
+    provider: ipc::Provider,
     ui: Ui,
     listeners: Rc<RefCell<Vec<(u64, Listener)>>>,
     next_listener: Cell<u64>,
@@ -130,6 +133,7 @@ impl Hyprland {
         }
         let (sender, receiver) = nsh_service::channel();
         let stop = run_events(sockets.clone(), sender)?;
+        let provider = ipc::provider(&sockets);
         let ui = Ui::new();
         let listeners = Rc::new(RefCell::new(Vec::new()));
         let task = spawn(Deliver {
@@ -141,6 +145,7 @@ impl Hyprland {
         Ok(Self {
             inner: Rc::new(Inner {
                 sockets,
+                provider,
                 ui,
                 listeners,
                 next_listener: Cell::new(0),
@@ -249,16 +254,31 @@ impl Hyprland {
 
     /// Runs a dispatcher (`workspace 3`, `togglefloating`,
     /// `movefocus l`); [`Error::Refused`] carries the compositor's reason
-    /// when it does not.
+    /// when it does not. The line after `dispatch` reaches the compositor
+    /// as it is given: on an instance that takes its dispatches as Lua
+    /// ([`ipc::Provider`]) that is a Lua expression, and the string forms
+    /// of the dispatchers belong to the Hyprlang ones.
     pub async fn dispatch(&self, command: impl fmt::Display) -> Result<(), Error> {
         let command = format!("dispatch {command}");
         let answer = self.request(command.as_str()).await?;
         accepted(&answer, command)
     }
 
-    /// Shows the workspace `id` or `workspace` names (or `+1`, `e-1`).
+    /// Shows the workspace `id` or `workspace` names (or `+1`, `e-1`) on
+    /// the monitor with focus. On a Lua-configured instance the dispatch
+    /// goes as the focus's argument (`hl.dsp.focus`), since the instance
+    /// would take the string form for a Lua expression it cannot read.
     pub async fn switch_workspace(&self, workspace: impl fmt::Display) -> Result<(), Error> {
-        self.dispatch(format_args!("workspace {workspace}")).await
+        match self.inner.provider {
+            ipc::Provider::Hyprlang => self.dispatch(format_args!("workspace {workspace}")).await,
+            ipc::Provider::Lua => {
+                self.dispatch(format_args!(
+                    "hl.dsp.focus({{ workspace = {} }})",
+                    ipc::lua_quote(&workspace.to_string())
+                ))
+                .await
+            }
+        }
     }
 
     /// Sets a configuration `keyword` to `value` until it is reloaded.
