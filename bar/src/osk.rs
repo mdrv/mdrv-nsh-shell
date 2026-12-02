@@ -13,6 +13,10 @@ use nsh_osk::{Action, Key, Kind, Layout, Mod, Osk, Output, Page};
 use crate::shell::Side;
 use crate::ui::{key_button, theme};
 
+/// A flick the date key answers with its format: past this far along an
+/// axis (right the short day, up the long one), in points.
+const FLICK: f32 = 32.0;
+
 /// The keyboard's window on `display`'s screen, over the strip's layer,
 /// taking room (`exclusiveZone: auto`) so the windows above it move up. It
 /// sits the strip's height above the bottom edge while the strip is shown
@@ -101,7 +105,10 @@ pub(crate) fn surface(
                     .flex_col()
                     .items_stretch()
                     .gap(px(theme::osk::GAP))
-                    .children(rows.iter().map(|row| row_of(row, mods, &osk, page, &flick)))
+                    .children(
+                        rows.iter()
+                            .map(|row| row_of(row, mods, &osk, page, &flick, &locale)),
+                    )
             }
         }))
         .child(dynamic(move || {
@@ -141,10 +148,24 @@ fn date_formats(
 }
 
 /// The day as `2026-12-03`.
+fn short_said(now: chrono::DateTime<chrono::Local>) -> String {
+    now.format("%Y-%m-%d").to_string()
+}
+
+/// The day as the locale says it: `3 Desember 2026`, `December 3, 2026`.
+fn long_said(now: chrono::DateTime<chrono::Local>, locale: crate::config::Locale) -> String {
+    use crate::config::Locale;
+    match locale {
+        Locale::Id => now.format("%-d %B %Y").to_string(),
+        Locale::En => now.format("%B %-d, %Y").to_string(),
+    }
+}
+
+/// The day as `2026-12-03`.
 fn short_date(osk: Osk, flick: Signal<bool>) -> AnyElement {
     date_key(
         osk,
-        move |now: chrono::DateTime<chrono::Local>| now.format("%Y-%m-%d").to_string(),
+        move |now: chrono::DateTime<chrono::Local>| short_said(now),
         flick,
         "the day, as 2026-12-03",
     )
@@ -154,13 +175,7 @@ fn short_date(osk: Osk, flick: Signal<bool>) -> AnyElement {
 fn long_date(osk: Osk, locale: Signal<crate::config::Locale>, flick: Signal<bool>) -> AnyElement {
     date_key(
         osk,
-        move |now| {
-            use crate::config::Locale;
-            match locale.get() {
-                Locale::Id => now.format("%-d %B %Y").to_string(),
-                Locale::En => now.format("%B %-d, %Y").to_string(),
-            }
-        },
+        move |now| long_said(now, locale.get()),
         flick,
         "the day, said in full",
     )
@@ -187,12 +202,22 @@ fn date_key(
 }
 
 /// A row of keys: each takes its units of the row's width.
-fn row_of(row: &[Key], mods: u32, osk: &Osk, page: Page, flick: &Signal<bool>) -> AnyElement {
+fn row_of(
+    row: &[Key],
+    mods: u32,
+    osk: &Osk,
+    page: Page,
+    flick: &Signal<bool>,
+    locale: &Signal<crate::config::Locale>,
+) -> AnyElement {
     view()
         .flex_row()
         .items_stretch()
         .gap(px(theme::osk::GAP))
-        .children(row.iter().map(|key| key_of(key, mods, osk, page, flick)))
+        .children(
+            row.iter()
+                .map(|key| key_of(key, mods, osk, page, flick, locale)),
+        )
         .into_element()
 }
 
@@ -200,7 +225,14 @@ fn row_of(row: &[Key], mods: u32, osk: &Osk, page: Page, flick: &Signal<bool>) -
 /// going down types the key; going up ends what it held. The extended
 /// page's switch and the date belong to the keyboard's drawing: the
 /// first turns its page on, the second asks for the date's formats.
-fn key_of(key: &Key, mods: u32, osk: &Osk, page: Page, flick: &Signal<bool>) -> AnyElement {
+fn key_of(
+    key: &Key,
+    mods: u32,
+    osk: &Osk,
+    page: Page,
+    flick: &Signal<bool>,
+    locale: &Signal<crate::config::Locale>,
+) -> AnyElement {
     if key.output == Output::None {
         return view()
             .flex_grow(key.units)
@@ -219,24 +251,38 @@ fn key_of(key: &Key, mods: u32, osk: &Osk, page: Page, flick: &Signal<bool>) -> 
         _ => false,
     };
     let (down, up) = (osk.clone(), osk.clone());
-    let mut button = key_button()
+    let button = key_button()
         .label(label(key, mods & osk.mask(Mod::Shift) != 0))
         .units(units)
         .action(key.kind == Kind::Action)
         .lit(lit)
         .accessibility_label(named);
-    button = match output {
-        Output::Action(Action::Date) => {
-            let ask = flick.clone();
-            button.on_down(move || ask.set(true)).on_up(move || {})
-        }
-        // The ext key presses like any other: the page switch is the
-        // keyboard's own, and the drawing follows the page it lands on.
-        _ => button
-            .on_down(move || down.press(output))
-            .on_up(move || up.release()),
-    };
-    button.into_element()
+    if output == Output::Action(Action::Date) {
+        let ask = flick.clone();
+        let (right, up) = (*flick, *flick);
+        let (drag_osk, end_locale) = (osk.clone(), locale.clone());
+        // A flick away types its format straight away: right the short
+        // one, up the long one — a plain touch leaves the formats up to
+        // pick from. The pan lives on a view around the key: the key
+        // hears only its own down and up.
+        return view()
+            .on_pan_end(move |event: &nsh_core::element::PanEvent| {
+                let (x, y) = (event.translation.x.0, event.translation.y.0);
+                if x > FLICK {
+                    drag_osk.type_text(&short_said(chrono::Local::now()));
+                    right.set(false);
+                } else if y < -FLICK {
+                    drag_osk.type_text(&long_said(chrono::Local::now(), end_locale.get()));
+                    up.set(false);
+                }
+            })
+            .child(button.on_down(move || ask.set(true)).on_up(move || {}))
+            .into_element();
+    }
+    button
+        .on_down(move || down.press(output))
+        .on_up(move || up.release())
+        .into_element()
 }
 
 /// What a key shows: a letter in its latched case, the space bar by its
@@ -294,13 +340,14 @@ fn named(output: Output) -> Option<SharedString> {
 
 #[cfg(all(test, feature = "testing"))]
 mod tests {
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
     use std::time::Duration;
 
     use nsh_core::{element::AnyElement, prelude::*};
-    use nsh_osk::testing::{over, recording};
+    use nsh_osk::testing::{Recording, over};
     use nsh_osk::{Event, Keymap, Layout, Output};
-    use nsh_testing::Headless;
+    use nsh_testing::{DragOptions, Headless, windowed_root_with};
 
     use super::surface;
     use crate::modules::keyboard;
@@ -309,15 +356,28 @@ mod tests {
 
     type Heard = Arc<Mutex<Vec<Event>>>;
 
-    static HEARD: OnceLock<Heard> = OnceLock::new();
+    /// Each test's ear, under its test's name: two tests in one process
+    /// would fight over a single static, and an ear cannot cross to the
+    /// component's props (they go through JS).
+    static EARS: LazyLock<Mutex<HashMap<&'static str, Heard>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    #[derive(Clone, PartialEq, Props)]
+    struct ProbeProps {
+        test: SharedString,
+    }
 
     /// The strip's keyboard button and the keyboard's keys, as the bar
     /// composes them, over a wire the test reads.
     #[component]
-    fn Probe() -> impl IntoElement {
-        let (wire, heard) = recording();
-        let _ = HEARD.set(Arc::clone(&heard));
-        let osk = over(Box::new(wire));
+    fn Probe(props: ProbeProps) -> impl IntoElement {
+        let heard = EARS
+            .lock()
+            .unwrap()
+            .get(props.test.as_str())
+            .cloned()
+            .unwrap_or_else(|| Arc::new(Mutex::new(Vec::new())));
+        let osk = over(Box::new(Recording(heard)));
         let keys = osk.clone();
         let opacity = signal(1.0_f32);
         let locale = signal(crate::config::Locale::En);
@@ -334,20 +394,16 @@ mod tests {
             }))
     }
 
-    fn heard() -> Vec<Event> {
-        HEARD
-            .get()
-            .unwrap()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-    }
-
     #[test]
     fn the_strip_s_button_shows_the_keys_a_touch_on_one_types_and_the_hide_key_hides() {
-        let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
-            Probe,
-        >()))
+        let ear: Heard = Arc::new(Mutex::new(Vec::new()));
+        EARS.lock().unwrap().insert("touch", Arc::clone(&ear));
+        let props = ProbeProps {
+            test: "touch".into(),
+        };
+        let mut app = Headless::start(nsh_engine::EngineConfig::new(windowed_root_with::<Probe>(
+            move || props.clone(),
+        )))
         .unwrap();
         app.first_render().unwrap();
         assert!(!app.shows("q"), "the keyboard starts hidden");
@@ -370,13 +426,99 @@ mod tests {
                 down: false,
             },
         ];
-        assert_eq!(heard(), typed);
+        assert_eq!(ear.lock().unwrap_or_else(|p| p.into_inner()).clone(), typed);
         app.press("\u{25be}").unwrap();
         app.wait_for_gone("q", WAIT).unwrap();
-        assert_eq!(heard(), typed, "the hide key types nothing");
+        assert_eq!(
+            ear.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+            typed,
+            "the hide key types nothing"
+        );
         app.press("\u{f11c}").unwrap();
         app.wait_for_within("q", WAIT).unwrap();
         app.press("\u{f11c}").unwrap();
         app.wait_for_gone("q", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_flick_on_the_date_key_types_its_format_and_a_touch_leaves_the_formats_up() {
+        let ear: Heard = Arc::new(Mutex::new(Vec::new()));
+        EARS.lock().unwrap().insert("flick", Arc::clone(&ear));
+        let props = ProbeProps {
+            test: "flick".into(),
+        };
+        let mut app = Headless::start(nsh_engine::EngineConfig::new(windowed_root_with::<Probe>(
+            move || props.clone(),
+        )))
+        .unwrap();
+        app.first_render().unwrap();
+        app.press("\u{f11c}").unwrap();
+        app.wait_for_within("q", WAIT).unwrap();
+        app.press("ext").unwrap();
+        app.wait_for_within("The date", WAIT).unwrap();
+        // A flick right types the short day and turns the formats down.
+        let keymap = Keymap::new(&Layout::default()).unwrap();
+        let day: Vec<Event> = "2026-12-03"
+            .chars()
+            .flat_map(|character| {
+                let code = keymap.code(&Output::Char(character)).unwrap().raw();
+                [
+                    Event::Key { code, down: true },
+                    Event::Key { code, down: false },
+                ]
+            })
+            .collect();
+        let before = ear.lock().unwrap_or_else(|p| p.into_inner()).len();
+        app.drag(
+            "The date",
+            Point::new(px(60.0), px(0.0)),
+            DragOptions::default(),
+        )
+        .unwrap();
+        let heard = ear.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        assert_eq!(
+            &heard[before..],
+            &day[..],
+            "the flick right types the day, as 2026-12-03"
+        );
+        let long = chrono::Local::now().format("%B %-d, %Y").to_string();
+        assert!(!app.shows(&long), "the formats stayed down");
+        // A flick up types the long form the same way. Its capital `D`
+        // is no key of the layout: `type_text` grows the keymap for it
+        // first, so its code is the grown map's to say — the test reads
+        // the rest and counts the pair.
+        let rest: Vec<Event> = long
+            .chars()
+            .skip(1)
+            .flat_map(|character| {
+                let code = keymap.code(&Output::Char(character)).unwrap().raw();
+                [
+                    Event::Key { code, down: true },
+                    Event::Key { code, down: false },
+                ]
+            })
+            .collect();
+        let before = ear.lock().unwrap_or_else(|p| p.into_inner()).len();
+        app.drag(
+            "The date",
+            Point::new(px(0.0), px(-60.0)),
+            DragOptions::default(),
+        )
+        .unwrap();
+        let heard = ear.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        assert_eq!(
+            heard.len() - before,
+            2 * long.chars().count() + 1,
+            "the keymap tells first, then two events a character"
+        );
+        assert_eq!(
+            &heard[before + 3..],
+            &rest[..],
+            "the flick up types the day, said in full"
+        );
+        assert!(!app.shows(&long), "the formats stayed down again");
+        // A plain touch leaves the formats up to pick from.
+        app.press("The date").unwrap();
+        app.wait_for_within(&long, WAIT).unwrap();
     }
 }
