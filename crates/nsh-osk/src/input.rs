@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::keymap::Keymap;
+use crate::keymap::{Keymap, Mod};
 use crate::layout::{Action, Output};
 
 /// One step of the keyboard, as its device sends it.
@@ -20,8 +20,8 @@ pub enum Event {
         /// Whether the key goes down; otherwise it goes up.
         down: bool,
     },
-    /// The shift modifier goes on or off. It comes before the key it applies to.
-    Shift(bool),
+    /// A modifier goes on or off. It comes before the key it applies to.
+    Mod(Mod, bool),
 }
 
 /// How long a key is held before it repeats.
@@ -30,11 +30,11 @@ pub const REPEAT_DELAY: Duration = Duration::from_millis(450);
 /// How often a held key repeats.
 pub const REPEAT_EVERY: Duration = Duration::from_millis(60);
 
-/// The keyboard's hand: the shift latch and the held key.
+/// The keyboard's hand: the latched modifiers and the held key.
 #[derive(Debug)]
 pub struct Input {
     keymap: Arc<Keymap>,
-    shift: bool,
+    latched: u32,
     held: Option<Output>,
     held_since: Instant,
     repeated_at: Option<Instant>,
@@ -45,16 +45,21 @@ impl Input {
     pub fn new(keymap: Arc<Keymap>) -> Self {
         Self {
             keymap,
-            shift: false,
+            latched: 0,
             held: None,
             held_since: Instant::now(),
             repeated_at: None,
         }
     }
 
-    /// Whether the shift is latched for the next key.
-    pub fn shift(&self) -> bool {
-        self.shift
+    /// The masks of the modifiers latched for the next key.
+    pub fn latched(&self) -> u32 {
+        self.latched
+    }
+
+    /// Whether a modifier is latched for the next key.
+    pub fn latched_mod(&self, m: Mod) -> bool {
+        self.latched & self.keymap.mask(m) != 0
     }
 
     /// The key that is held, when one is.
@@ -62,10 +67,11 @@ impl Input {
         self.held
     }
 
-    /// A key went down. A letter or a symbol types at once (down, up); the backspace
-    /// stays down until [`release`](Self::release); shift latches itself for the next
-    /// key, which lets go of it. The page switches and the hide key are the keyboard's
-    /// to draw, not the compositor's to hear: they type nothing.
+    /// A key went down. A letter, a symbol or a cursor key types at once (down, up);
+    /// the backspace stays down until [`release`](Self::release); a modifier latches
+    /// itself for the next key, which lets go of it. The page switches, the extended
+    /// row's toggle, the date and the hide key are the keyboard's to draw, not the
+    /// compositor's to hear: they type nothing.
     pub fn press(&mut self, output: Output, now: Instant) -> Vec<Event> {
         if self.held.is_some() {
             return Vec::new();
@@ -73,17 +79,24 @@ impl Input {
         let mut events = Vec::new();
         match output {
             Output::None => {}
-            Output::Action(Action::Shift) => {
-                self.shift = !self.shift;
-                events.push(Event::Shift(self.shift));
-            }
-            Output::Action(Action::Symbols | Action::Letters | Action::Hide) => {}
-            Output::Action(Action::Backspace) => {
-                self.down(output, &mut events);
-                self.held = Some(output);
-                self.held_since = now;
-                self.repeated_at = None;
-            }
+            Output::Action(action) => match action {
+                Action::Shift => self.toggle(Mod::Shift, &mut events),
+                Action::Ctrl => self.toggle(Mod::Control, &mut events),
+                Action::Super => self.toggle(Mod::Super, &mut events),
+                Action::Alt => self.toggle(Mod::Alt, &mut events),
+                Action::Symbols | Action::Letters | Action::Ext | Action::Date | Action::Hide => {}
+                Action::Backspace => {
+                    self.down(output, &mut events);
+                    self.held = Some(output);
+                    self.held_since = now;
+                    self.repeated_at = None;
+                }
+                Action::Enter => {
+                    self.down(output, &mut events);
+                    self.up(output, &mut events);
+                    self.unlatch(&mut events);
+                }
+            },
             _ => {
                 self.down(output, &mut events);
                 self.up(output, &mut events);
@@ -125,13 +138,10 @@ impl Input {
         events
     }
 
-    /// The keyboard hid: what is held goes up and the latch clears.
+    /// The keyboard hid: what is held goes up and the latches clear.
     pub fn reset(&mut self) -> Vec<Event> {
         let mut events = self.release();
-        if self.shift {
-            self.shift = false;
-            events.push(Event::Shift(false));
-        }
+        self.unlatch(&mut events);
         events
     }
 
@@ -153,10 +163,23 @@ impl Input {
         }
     }
 
+    fn toggle(&mut self, m: Mod, events: &mut Vec<Event>) {
+        let mask = self.keymap.mask(m);
+        let on = self.latched & mask == 0;
+        self.latched = if on {
+            self.latched | mask
+        } else {
+            self.latched & !mask
+        };
+        events.push(Event::Mod(m, on));
+    }
+
     fn unlatch(&mut self, events: &mut Vec<Event>) {
-        if self.shift {
-            self.shift = false;
-            events.push(Event::Shift(false));
+        for m in Mod::ALL {
+            if self.latched_mod(m) {
+                self.latched &= !self.keymap.mask(m);
+                events.push(Event::Mod(m, false));
+            }
         }
     }
 }
@@ -189,11 +212,11 @@ mod tests {
             ]
         );
         input.press(Output::Action(Action::Shift), Instant::now());
-        assert!(input.shift());
+        assert!(input.latched_mod(Mod::Shift));
         let typed = input.press(Output::Char('q'), Instant::now());
         assert_eq!(
             typed.last(),
-            Some(&Event::Shift(false)),
+            Some(&Event::Mod(Mod::Shift, false)),
             "the key lets the shift go"
         );
         assert_eq!(
@@ -201,16 +224,16 @@ mod tests {
             &q[..],
             "the keycode is the same: the keymap has the upper case"
         );
-        assert!(!input.shift());
+        assert!(!input.latched_mod(Mod::Shift));
     }
 
     #[test]
     fn shift_toggles_and_the_page_switches_type_nothing() {
         let mut input = input();
         let events = input.press(Output::Action(Action::Shift), Instant::now());
-        assert_eq!(events, vec![Event::Shift(true)]);
+        assert_eq!(events, vec![Event::Mod(Mod::Shift, true)]);
         let events = input.press(Output::Action(Action::Shift), Instant::now());
-        assert_eq!(events, vec![Event::Shift(false)]);
+        assert_eq!(events, vec![Event::Mod(Mod::Shift, false)]);
         assert!(
             input
                 .press(Output::Action(Action::Symbols), Instant::now())
@@ -222,6 +245,34 @@ mod tests {
                 .is_empty()
         );
         assert!(input.press(Output::None, Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn a_modifier_latches_the_next_key_and_the_others_follow_the_shift() {
+        let mut input = input();
+        let events = input.press(Output::Action(Action::Ctrl), Instant::now());
+        assert_eq!(events, vec![Event::Mod(Mod::Control, true)]);
+        assert!(input.latched_mod(Mod::Control));
+        let typed = input.press(Output::Key("Escape"), Instant::now());
+        assert_eq!(
+            typed.last(),
+            Some(&Event::Mod(Mod::Control, false)),
+            "the key lets the control go"
+        );
+        assert!(!input.latched_mod(Mod::Control));
+        // Two latches hold together and clear together.
+        input.press(Output::Action(Action::Ctrl), Instant::now());
+        input.press(Output::Action(Action::Alt), Instant::now());
+        let typed = input.press(Output::Char('a'), Instant::now());
+        assert_eq!(
+            typed
+                .iter()
+                .filter(|event| matches!(event, Event::Mod(_, false)))
+                .count(),
+            2,
+            "both latches let go"
+        );
+        assert_eq!(input.latched(), 0);
     }
 
     #[test]
@@ -280,8 +331,8 @@ mod tests {
             2,
             "the backspace goes up and the shift clears"
         );
-        assert_eq!(events.last(), Some(&Event::Shift(false)));
-        assert!(!input.shift());
+        assert_eq!(events.last(), Some(&Event::Mod(Mod::Shift, false)));
+        assert!(!input.latched_mod(Mod::Shift));
         assert_eq!(input.held(), None);
     }
 
@@ -289,7 +340,7 @@ mod tests {
         fn code(&self) -> Option<u32> {
             match self {
                 Self::Key { code, .. } => Some(*code),
-                Self::Shift(_) => None,
+                Self::Mod(..) => None,
             }
         }
     }

@@ -44,7 +44,8 @@ struct Virtual {
     queue: EventQueue<Client>,
     client: Client,
     keyboard: ZwpVirtualKeyboardV1,
-    shift_mask: u32,
+    /// The masks the keyboard's latches hold now, as `modifiers` takes them.
+    masks: u32,
 }
 
 impl Virtual {
@@ -84,7 +85,7 @@ impl Virtual {
             queue,
             client,
             keyboard,
-            shift_mask: keymap.shift_mask(),
+            masks: 0,
         };
         device.send_keymap(keymap)?;
         device.roundtrip()?;
@@ -107,7 +108,7 @@ impl Virtual {
     }
 
     /// Send the events of a touch, then hear the compositor out.
-    fn apply(&mut self, events: &[KeyboardEvent]) -> Result<(), Error> {
+    fn apply(&mut self, keymap: &Keymap, events: &[KeyboardEvent]) -> Result<(), Error> {
         for event in events {
             match *event {
                 // The protocol's keycodes are evdev's, eight below the
@@ -116,9 +117,14 @@ impl Virtual {
                 KeyboardEvent::Key { code, down } => {
                     self.keyboard.key(now_ms(), code - 8, u32::from(down))
                 }
-                KeyboardEvent::Shift(on) => {
-                    self.keyboard
-                        .modifiers(if on { self.shift_mask } else { 0 }, 0, 0, 0)
+                KeyboardEvent::Mod(m, on) => {
+                    let mask = keymap.mask(m);
+                    self.masks = if on {
+                        self.masks | mask
+                    } else {
+                        self.masks & !mask
+                    };
+                    self.keyboard.modifiers(self.masks, 0, 0, 0)
                 }
             }
         }
@@ -209,7 +215,7 @@ pub(crate) fn run(
                 let lost = loop {
                     match inbox.recv_timeout(TICK) {
                         Ok(events) => {
-                            if let Err(error) = keyboard.apply(&events) {
+                            if let Err(error) = keyboard.apply(&keymap, &events) {
                                 break Some(error);
                             }
                         }

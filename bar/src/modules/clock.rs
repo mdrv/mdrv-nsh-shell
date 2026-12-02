@@ -352,17 +352,6 @@ pub(crate) fn calendar_window(
 /// The layer attributes of the preview: anchored to the strip's edge,
 /// pushed off it by the strip's height and in from the clock's corner by
 /// [`CLOCK_INSET`].
-fn preview_layer(side: Side) -> nsh_core::desktop::WindowAttributes {
-    let mut attributes = crate::shell::layer(side.anchor());
-    // (horizontal, vertical): the in-set from the clock's corner and the
-    // strip's height push the card just over the clock.
-    attributes.screen_margin = Some(Some(nsh_core::geometry::size(
-        px(CLOCK_INSET),
-        px(theme::HEIGHT),
-    )));
-    attributes
-}
-
 /// Positions an absolutely-laid-out card next to the strip's clock for
 /// the given edge, inside a full-screen window.
 fn card_at(side: Side, card: impl nsh_core::element::IntoElement) -> nsh_core::element::AnyElement {

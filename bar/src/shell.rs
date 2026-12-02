@@ -403,7 +403,15 @@ pub fn Bar() -> impl IntoElement {
                     .clone()
                     .map(|tray| modules::menu_window(tray, menus, display, index, side));
                 let keyboard = services.osk.clone().map(|keyboard| {
-                    osk::window(keyboard, display, index, shown, side, keyboard_opacity)
+                    osk::window(
+                        keyboard,
+                        display,
+                        index,
+                        shown,
+                        side,
+                        keyboard_opacity,
+                        locale,
+                    )
                 });
                 let mut windows = vec![bar_window(
                     display,

@@ -18,7 +18,7 @@ use nsh_service::Deliver;
 
 use crate::error::Error;
 use crate::input::{Event, Input, REPEAT_EVERY};
-use crate::keymap::Keymap;
+use crate::keymap::{Keymap, Mod};
 use crate::layout::{Action, Layout, Output, Page};
 
 /// Where the keyboard's events go.
@@ -46,7 +46,8 @@ pub(crate) enum Update {
 struct Ui {
     shown: Signal<bool>,
     page: Signal<Page>,
-    shift: Signal<bool>,
+    /// The masks of the latched modifiers, as [`Keymap::mask`] numbers them.
+    mods: Signal<u32>,
     connected: Signal<bool>,
 }
 
@@ -57,6 +58,7 @@ pub struct Osk {
 
 struct Inner {
     layout: Layout,
+    keymap: Arc<Keymap>,
     ui: Ui,
     input: Rc<RefCell<Input>>,
     wire: Rc<RefCell<Box<dyn Wire>>>,
@@ -100,7 +102,7 @@ impl Osk {
         let ui = Ui {
             shown: signal(false),
             page: signal(Page::Letters),
-            shift: signal(false),
+            mods: signal(0),
             connected: signal(false),
         };
         let apply_ui = ui.clone();
@@ -128,7 +130,7 @@ impl Osk {
         wire: Rc<RefCell<Box<dyn Wire>>>,
         task: Option<Spawned<()>>,
     ) -> Self {
-        let input = Rc::new(RefCell::new(Input::new(keymap)));
+        let input = Rc::new(RefCell::new(Input::new(Arc::clone(&keymap))));
         let ticker = {
             let (input, wire) = (Rc::clone(&input), Rc::clone(&wire));
             set_interval(REPEAT_EVERY, move || {
@@ -139,6 +141,7 @@ impl Osk {
         Self {
             inner: Rc::new(Inner {
                 layout,
+                keymap: Arc::clone(&keymap),
                 ui,
                 input,
                 wire,
@@ -153,6 +156,11 @@ impl Osk {
         &self.inner.layout
     }
 
+    /// The mask of a modifier, as [`Self::mods`] numbers them.
+    pub fn mask(&self, m: Mod) -> u32 {
+        self.inner.keymap.mask(m)
+    }
+
     /// Whether the keyboard is shown.
     pub fn shown(&self) -> ReadSignal<bool> {
         self.inner.ui.shown.read_only()
@@ -163,9 +171,11 @@ impl Osk {
         self.inner.ui.page.read_only()
     }
 
-    /// Whether the shift is latched for the next key.
-    pub fn shift(&self) -> ReadSignal<bool> {
-        self.inner.ui.shift.read_only()
+    /// The masks of the modifiers latched for the next key, as
+    /// [`Keymap::mask`] numbers them: a key lights its latch by
+    /// `mods.get() & mask(key) != 0`.
+    pub fn mods(&self) -> ReadSignal<u32> {
+        self.inner.ui.mods.read_only()
     }
 
     /// Whether the keys reach a compositor now.
@@ -178,11 +188,11 @@ impl Osk {
         self.inner.ui.shown.set(true);
     }
 
-    /// Hide the keyboard: what is held goes up, and the shift and the page reset.
+    /// Hide the keyboard: what is held goes up, and the latches and the page reset.
     pub fn hide(&self) {
         let events = self.inner.input.borrow_mut().reset();
         send(&self.inner.wire, &events);
-        self.inner.ui.shift.set(false);
+        self.inner.ui.mods.set(0);
         self.inner.ui.page.set(Page::Letters);
         self.inner.ui.shown.set(false);
     }
@@ -206,6 +216,7 @@ impl Osk {
         let page = match output.action() {
             Some(Action::Symbols) => Some(Page::Symbols),
             Some(Action::Letters) => Some(Page::Letters),
+            Some(Action::Ext) => Some(Page::Extended),
             _ => None,
         };
         let events = {
@@ -220,14 +231,23 @@ impl Osk {
         if let Some(page) = page {
             self.inner.ui.page.set(page);
         }
-        self.inner.ui.shift.set(self.inner.input.borrow().shift());
+        self.inner.ui.mods.set(self.inner.input.borrow().latched());
     }
 
     /// The touched key went up.
     pub fn release(&self) {
         let events = self.inner.input.borrow_mut().release();
         send(&self.inner.wire, &events);
-        self.inner.ui.shift.set(self.inner.input.borrow().shift());
+        self.inner.ui.mods.set(self.inner.input.borrow().latched());
+    }
+
+    /// Type a line of text as if its keys were touched, one after
+    /// another: a script key's answer. Characters the layout has no key
+    /// for stay out, as a key the keyboard lacks would.
+    pub fn type_text(&self, text: &str) {
+        for character in text.chars() {
+            self.press(Output::Char(character));
+        }
     }
 }
 
@@ -334,7 +354,7 @@ pub mod testing {
         let ui = Ui {
             shown: signal(false),
             page: signal(Page::Letters),
-            shift: signal(false),
+            mods: signal(0),
             connected: signal(true),
         };
         Osk::assembled(layout, ui, keymap, Rc::new(RefCell::new(wire)), None)
@@ -349,6 +369,7 @@ mod tests {
     use nsh_testing::Headless;
 
     use super::*;
+    use crate::keymap::Mod;
     use crate::testing::{over, recording};
 
     const WAIT: Duration = Duration::from_secs(10);
@@ -362,13 +383,13 @@ mod tests {
         let (wire, heard) = recording();
         let _ = HEARD.set(Arc::clone(&heard));
         let osk = Rc::new(over(Box::new(wire)));
-        let (shown, page, shift) = (osk.shown(), osk.page(), osk.shift());
+        let (shown, page, mods) = (osk.shown(), osk.page(), osk.mods());
         let keys: [Rc<Osk>; 5] = std::array::from_fn(|_| Rc::clone(&osk));
         let [show, hide, a, shift_key, symbols] = keys;
         view()
             .flex_col()
             .child(text(move || {
-                format!("{}|{}|{}", shown.get(), page.get(), shift.get())
+                format!("{}|{}|{}", shown.get(), page.get(), mods.get())
             }))
             .child(view().child(text("Show")).on_press(move || show.show()))
             .child(view().child(text("Hide")).on_press(move || hide.hide()))
@@ -390,6 +411,29 @@ mod tests {
     }
 
     #[test]
+    fn the_ext_key_turns_to_the_extended_page_and_the_letters_back() {
+        let layout = Layout::default();
+        let mut input = crate::input::Input::new(Arc::new(
+            crate::Keymap::new(&layout).expect("the layout compiles"),
+        ));
+        assert!(
+            input
+                .press(Output::Action(Action::Ext), Instant::now())
+                .is_empty()
+        );
+        let page = match Page::other(Page::Extended) {
+            _ => Page::Extended,
+        };
+        assert_eq!(page, Page::Extended);
+        assert_eq!(Page::other(Page::Extended), Page::Letters);
+        assert_eq!(
+            layout.rows(Page::Extended).len(),
+            layout.rows(Page::Letters).len(),
+            "the extended page is as tall as the letters', so the window keeps its size"
+        );
+    }
+
+    #[test]
     fn a_touch_on_a_key_reaches_the_wire_and_the_page_follows() {
         let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
             Probe,
@@ -404,13 +448,13 @@ mod tests {
                 .unwrap_or_else(|p| p.into_inner())
                 .clone()
         };
-        app.wait_for_within("false|abc|false", WAIT).unwrap();
+        app.wait_for_within("false|abc|0", WAIT).unwrap();
         app.press("Show").unwrap();
         app.press("Shift").unwrap();
-        app.wait_for_within("true|abc|true", WAIT).unwrap();
-        assert_eq!(heard(), vec![Event::Shift(true)]);
+        app.wait_for_within("true|abc|1", WAIT).unwrap();
+        assert_eq!(heard(), vec![Event::Mod(Mod::Shift, true)]);
         app.press("a").unwrap();
-        app.wait_for_within("true|abc|false", WAIT).unwrap();
+        app.wait_for_within("true|abc|0", WAIT).unwrap();
         let a = crate::Keymap::new(&Layout::default())
             .unwrap()
             .code(&Output::Char('a'))
@@ -419,7 +463,7 @@ mod tests {
         assert_eq!(
             heard(),
             vec![
-                Event::Shift(true),
+                Event::Mod(Mod::Shift, true),
                 Event::Key {
                     code: a,
                     down: true
@@ -428,12 +472,12 @@ mod tests {
                     code: a,
                     down: false
                 },
-                Event::Shift(false),
+                Event::Mod(Mod::Shift, false),
             ]
         );
         app.press("123").unwrap();
-        app.wait_for_within("true|123|false", WAIT).unwrap();
+        app.wait_for_within("true|123|0", WAIT).unwrap();
         app.press("Hide").unwrap();
-        app.wait_for_within("false|abc|false", WAIT).unwrap();
+        app.wait_for_within("false|abc|0", WAIT).unwrap();
     }
 }

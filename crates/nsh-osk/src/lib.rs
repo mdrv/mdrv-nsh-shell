@@ -27,6 +27,6 @@ pub use osk::testing;
 
 pub use error::Error;
 pub use input::{Event, Input, REPEAT_DELAY, REPEAT_EVERY};
-pub use keymap::Keymap;
+pub use keymap::{Keymap, Mod};
 pub use layout::{Action, Key, Kind, Layout, Output, Page, Row};
 pub use osk::{Osk, Wire};

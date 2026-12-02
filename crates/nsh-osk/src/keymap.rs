@@ -16,12 +16,61 @@ use xkbcommon::xkb::{self, Keycode};
 use crate::error::Error;
 use crate::layout::{Action, Layout, Output};
 
+/// A modifier the keyboard can latch for the next key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mod {
+    /// The shift.
+    Shift,
+    /// Control.
+    Control,
+    /// The super key (the one with a window on it).
+    Super,
+    /// Alt.
+    Alt,
+}
+
+impl Mod {
+    /// The modifier's name in xkb's keymap, where its mask is read.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Shift => "Shift",
+            Self::Control => "Control",
+            Self::Super => "Mod4",
+            Self::Alt => "Mod1",
+        }
+    }
+
+    /// The key that carries the modifier in the keymap the keyboard
+    /// compiles, under the layout's keys.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Shift => "LFSH",
+            Self::Control => "LCTL",
+            Self::Super => "LWIN",
+            Self::Alt => "LALT",
+        }
+    }
+
+    /// The keysym of that key.
+    fn keysym(self) -> &'static str {
+        match self {
+            Self::Shift => "Shift_L",
+            Self::Control => "Control_L",
+            Self::Super => "Super_L",
+            Self::Alt => "Alt_L",
+        }
+    }
+
+    /// Every modifier, in mask order.
+    pub const ALL: [Mod; 4] = [Mod::Shift, Mod::Control, Mod::Super, Mod::Alt];
+}
+
 /// The keymap of a layout: the text the compositor reads, and the keycode of every key.
 #[derive(Debug, Clone)]
 pub struct Keymap {
     text: String,
     codes: HashMap<Output, Keycode>,
-    shift: u32,
+    masks: HashMap<Mod, u32>,
 }
 
 impl Keymap {
@@ -49,14 +98,18 @@ impl Keymap {
         )
         .ok_or_else(|| Error::Keymap("xkbcommon refused the keyboard's keymap".to_owned()))?;
         let text = compiled.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
-        let keymap = Self {
-            text,
-            codes,
-            shift: compiled.mod_get_index("Shift"),
-        };
-        if keymap.shift == u32::MAX {
-            return Err(Error::Keymap("the keymap has no Shift modifier".to_owned()));
+        let mut masks = HashMap::new();
+        for m in Mod::ALL {
+            let index = compiled.mod_get_index(m.name());
+            if index == u32::MAX {
+                return Err(Error::Keymap(format!(
+                    "the keymap has no {} modifier",
+                    m.name()
+                )));
+            }
+            masks.insert(m, 1 << index);
         }
+        let keymap = Self { text, codes, masks };
         keymap.check(compiled)?;
         Ok(keymap)
     }
@@ -73,9 +126,17 @@ impl Keymap {
         self.codes.get(output).copied()
     }
 
-    /// The mask of the shift modifier, as the protocol's `modifiers` takes it.
-    pub fn shift_mask(&self) -> u32 {
-        1 << self.shift
+    /// The mask of a modifier, as the protocol's `modifiers` takes it.
+    pub fn mask(&self, m: Mod) -> u32 {
+        self.masks.get(&m).copied().unwrap_or(0)
+    }
+
+    /// The mask of every modifier the keymap carries.
+    pub fn all_masks(&self) -> u32 {
+        Mod::ALL
+            .iter()
+            .map(|m| self.mask(*m))
+            .fold(0, |all, mask| all | mask)
     }
 
     /// Every key types what it shows, in the compiled keymap.
@@ -118,10 +179,21 @@ fn keysyms(output: &Output) -> Option<(String, Option<char>)> {
             };
             Some((names, Some(*character)))
         }
+        Output::Key(name) => Some(((*name).to_owned(), None)),
         Output::Action(Action::Backspace) => Some(("BackSpace".to_owned(), None)),
         Output::Action(Action::Enter) => Some(("Return".to_owned(), None)),
         Output::None
-        | Output::Action(Action::Shift | Action::Symbols | Action::Letters | Action::Hide) => None,
+        | Output::Action(
+            Action::Shift
+            | Action::Ctrl
+            | Action::Super
+            | Action::Alt
+            | Action::Symbols
+            | Action::Letters
+            | Action::Ext
+            | Action::Date
+            | Action::Hide,
+        ) => None,
     }
 }
 
@@ -134,8 +206,13 @@ fn source(outputs: &[Output], codes: &HashMap<Output, Keycode>) -> String {
             text.push_str(&format!("    <K{index:03}> = {};\n", codes[output].raw()));
         }
     }
-    // The modifier needs a key of its own to exist in the keymap.
-    text.push_str(&format!("    <LFSH> = {LAST_KEYCODE};\n}};\n"));
+    // A modifier needs a key of its own to exist in the keymap: the
+    // four live under the layout's keys, a keycode each.
+    let last = LAST_KEYCODE - Mod::ALL.len() as u32 + 1;
+    for (index, m) in Mod::ALL.iter().enumerate() {
+        text.push_str(&format!("    <{}> = {};\n", m.key(), last + index as u32));
+    }
+    text.push_str("};\n");
     text.push_str("xkb_types { include \"complete\" };\n");
     text.push_str("xkb_compat { include \"complete\" };\n");
     text.push_str("xkb_symbols {\n");
@@ -144,8 +221,18 @@ fn source(outputs: &[Output], codes: &HashMap<Output, Keycode>) -> String {
             text.push_str(&format!("    key <K{index:03}> {{ [ {names} ] }};\n"));
         }
     }
-    text.push_str("    key <LFSH> { [ Shift_L ] };\n");
-    text.push_str("    modifier_map Shift { <LFSH> };\n");
+    for m in Mod::ALL {
+        text.push_str(&format!(
+            "    key <{}> {{ [ {} ] }};\n",
+            m.key(),
+            m.keysym()
+        ));
+        text.push_str(&format!(
+            "    modifier_map {} {{ <{}> }};\n",
+            m.name(),
+            m.key()
+        ));
+    }
     text.push_str("};\n};\n");
     text
 }
@@ -195,7 +282,7 @@ mod tests {
         let upper = compiled.key_get_syms_by_level(q, 0, 1)[0];
         assert_eq!(xkb::keysym_to_utf8(lower), "q");
         assert_eq!(xkb::keysym_to_utf8(upper), "Q");
-        assert_eq!(keymap.shift_mask() & 1, 1, "shift is the lowest bit");
+        assert_eq!(keymap.mask(Mod::Shift) & 1, 1, "shift is the lowest bit");
         assert_eq!(
             keymap.code(&Output::Action(Action::Shift)),
             None,

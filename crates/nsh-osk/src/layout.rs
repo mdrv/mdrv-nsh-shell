@@ -11,6 +11,12 @@ use std::fmt;
 pub enum Action {
     /// Latch the shift for the next key: `a` types `A`.
     Shift,
+    /// Latch control for the next key, as the shift latches: `a` types `^a`.
+    Ctrl,
+    /// Latch the super key (the one with a window on it) for the next key.
+    Super,
+    /// Latch alt for the next key.
+    Alt,
     /// Delete the character before the caret; repeats while the key is held.
     Backspace,
     /// A new line.
@@ -19,6 +25,10 @@ pub enum Action {
     Symbols,
     /// Show the page with the letters.
     Letters,
+    /// Show the extended row, with the sticky modifiers and the cursor keys.
+    Ext,
+    /// Open the date's formats: the keyboard's app draws what it types.
+    Date,
     /// Hide the keyboard: nothing types, the keyboard goes.
     Hide,
 }
@@ -28,10 +38,15 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Self::Shift => "shift",
+            Self::Ctrl => "ctrl",
+            Self::Super => "super",
+            Self::Alt => "alt",
             Self::Backspace => "backspace",
             Self::Enter => "enter",
             Self::Symbols => "123",
             Self::Letters => "abc",
+            Self::Ext => "ext",
+            Self::Date => "date",
             Self::Hide => "hide",
         }
     }
@@ -44,6 +59,9 @@ pub enum Output {
     None,
     /// A character: the key types it as its keysym. A letter's key also has its uppercase.
     Char(char),
+    /// A key by its keysym's name, for keys that are no characters: the
+    /// cursor keys, escape, tab.
+    Key(&'static str),
     /// The action.
     Action(Action),
 }
@@ -127,14 +145,18 @@ pub enum Page {
     Letters,
     /// The digits and the symbols.
     Symbols,
+    /// The extended page: the sticky modifiers, the cursor keys and the
+    /// symbols that fit nowhere else.
+    Extended,
 }
 
 impl Page {
-    /// The other page.
+    /// The page a page-switch key on this page leads to: the letters,
+    /// from either of the others.
     pub fn other(self) -> Self {
         match self {
             Self::Letters => Self::Symbols,
-            Self::Symbols => Self::Letters,
+            Self::Symbols | Self::Extended => Self::Letters,
         }
     }
 
@@ -143,6 +165,7 @@ impl Page {
         match self {
             Self::Letters => Action::Letters.label(),
             Self::Symbols => Action::Symbols.label(),
+            Self::Extended => Action::Ext.label(),
         }
     }
 }
@@ -160,6 +183,9 @@ pub struct Layout {
     pub letters: Vec<Row>,
     /// The page with the digits and the symbols.
     pub symbols: Vec<Row>,
+    /// The extended page: the sticky modifiers, the date and the cursor
+    /// keys, and the symbols that fit nowhere else.
+    pub extended: Vec<Row>,
 }
 
 impl Default for Layout {
@@ -178,11 +204,15 @@ impl Layout {
         let action = |label: &str, units: f32| {
             Key::new(label, Output::Action(action_of(label)), Kind::Action).wide(units)
         };
+        let key = |label: &str, name: &'static str, units: f32| {
+            Key::new(label, Output::Key(name), Kind::Key).wide(units)
+        };
         let bottom = |page: Page| {
             vec![
                 action(Page::other(page).label(), 1.5),
                 Key::character(','),
-                Key::character(' ').wide(4.0),
+                action(Action::Ext.label(), 1.0),
+                Key::character(' ').wide(3.0),
                 Key::character('.'),
                 action(Action::Enter.label(), 1.5),
                 action(Action::Hide.label(), 1.0),
@@ -211,6 +241,28 @@ impl Layout {
                 letters("=\\<*\"':;!?"),
                 bottom(Page::Symbols),
             ],
+            extended: vec![
+                [
+                    vec![action(Action::Ctrl.label(), 1.2)],
+                    vec![action(Action::Super.label(), 1.2)],
+                    vec![action(Action::Alt.label(), 1.2)],
+                    vec![action(Action::Date.label(), 1.6)],
+                    vec![key("esc", "Escape", 1.2)],
+                    vec![key("\u{2190}", "Left", 0.9)],
+                    vec![key("\u{2193}", "Down", 0.9)],
+                    vec![key("\u{2191}", "Up", 0.9)],
+                    vec![key("\u{2192}", "Right", 0.9)],
+                ]
+                .concat(),
+                letters("~`\\<>{}[]|"),
+                [
+                    vec![Key::half_space(); 1],
+                    letters("\u{20ac}\u{a3}\u{a5}\u{a7}\u{b5}\u{b0}\u{a9}"),
+                    vec![Key::half_space(); 2],
+                ]
+                .concat(),
+                bottom(Page::Extended),
+            ],
         }
     }
 
@@ -219,14 +271,21 @@ impl Layout {
         match page {
             Page::Letters => &self.letters,
             Page::Symbols => &self.symbols,
+            Page::Extended => &self.extended,
         }
     }
 
-    /// Everything the layout types, each once, in the order of its keys.
+    /// Everything the layout types, each once, in the order of its keys:
+    /// both pages and the extended row.
     pub fn outputs(&self) -> Vec<Output> {
         let mut outputs = Vec::new();
-        for page in [Page::Letters, Page::Symbols] {
-            for key in self.rows(page).iter().flatten() {
+        for row in self
+            .letters
+            .iter()
+            .chain(self.symbols.iter())
+            .chain(self.extended.iter())
+        {
+            for key in row {
                 if key.output != Output::None && !outputs.contains(&key.output) {
                     outputs.push(key.output);
                 }
@@ -239,10 +298,15 @@ impl Layout {
 fn action_of(label: &str) -> Action {
     match label {
         "shift" => Action::Shift,
+        "ctrl" => Action::Ctrl,
+        "super" => Action::Super,
+        "alt" => Action::Alt,
         "backspace" => Action::Backspace,
         "enter" => Action::Enter,
         "123" => Action::Symbols,
         "abc" => Action::Letters,
+        "ext" => Action::Ext,
+        "date" => Action::Date,
         "hide" => Action::Hide,
         _ => unreachable!("the layout's own action labels"),
     }

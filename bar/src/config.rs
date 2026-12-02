@@ -69,15 +69,14 @@ impl Config {
     /// The settings as a line for the log.
     pub(crate) fn describe(&self) -> String {
         format!(
-            "the strip on the {} edge at {}, the keyboard at {}, {}{}",
+            "the strip on the {} edge at {}, the keyboard at {}, days in {}, the file watched",
             self.side.name(),
             self.bar,
             self.keyboard,
             match self.locale {
-                Locale::En => "days in English",
-                Locale::Id => "days in Indonesian",
+                Locale::En => "English",
+                Locale::Id => "Indonesian",
             },
-            if self.watch { ", the file watched" } else { "" },
         )
     }
 }
