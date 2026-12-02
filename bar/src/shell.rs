@@ -19,7 +19,7 @@ use nsh_core::{
     element::{SharedString, desktop as desktop_el, desktop::window as window_el},
     prelude::*,
 };
-use nsh_hyprland::{Hyprland, Monitor};
+use nsh_hyprland::Hyprland;
 use nsh_mpris::Mpris;
 use nsh_osk::Osk;
 use nsh_upower::Upower;
@@ -79,6 +79,19 @@ pub(crate) fn layer(anchor: WindowAnchor) -> WindowAttributes {
     attributes
 }
 
+/// What a window's build needs of a compositor's monitor: its name, and
+/// whether it has focus. Nothing else of it — a workspace moving or a
+/// window gaining focus changes a `Monitor` but not this, so the strip's
+/// windows are not built again (and the strip would not play its arrival
+/// again) while the user works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MonitorBrief {
+    /// The compositor's name for the screen, as `eDP-1`.
+    name: SharedString,
+    /// Whether the user is working on it.
+    focused: bool,
+}
+
 /// The compositor's monitor behind `display`: the one named in the
 /// display's name (the platform describes a screen by its make and
 /// connector, as `AU Optronics 0x222D (eDP-1)`; the compositor calls it
@@ -86,11 +99,11 @@ pub(crate) fn layer(anchor: WindowAnchor) -> WindowAttributes {
 pub(crate) fn monitor_of<'a>(
     name: &str,
     primary: bool,
-    monitors: &'a [Monitor],
-) -> Option<&'a Monitor> {
+    monitors: &'a [MonitorBrief],
+) -> Option<&'a MonitorBrief> {
     monitors
         .iter()
-        .find(|monitor| name.contains(&monitor.name))
+        .find(|monitor| name.contains(monitor.name.as_str()))
         .or_else(|| {
             primary
                 .then(|| monitors.iter().find(|monitor| monitor.focused))
@@ -197,12 +210,22 @@ pub fn Bar() -> impl IntoElement {
     }
 
     let displays = desktop_el::displays();
-    let monitors = services
-        .hypr
-        .clone()
-        .map(|hypr| computed(move || hypr.monitors().get()));
-    // One strip per screen, built again when the compositor's monitors
-    // change (a screen plugged in or out): each names its monitor.
+    // One strip per screen, built again when the screens or their
+    // monitors change (a screen plugged in or out): each names its
+    // monitor. Only the monitors' names and focus are read here, so a
+    // workspace's move does not build the windows again.
+    let monitors = services.hypr.clone().map(|hypr| {
+        computed(move || {
+            hypr.monitors()
+                .get()
+                .iter()
+                .map(|monitor| MonitorBrief {
+                    name: SharedString::from(monitor.name.clone()),
+                    focused: monitor.focused,
+                })
+                .collect::<Vec<_>>()
+        })
+    });
     let bars = dynamic(move || {
         let monitors = monitors
             .as_ref()
@@ -281,13 +304,13 @@ fn reveal(shown: Signal<bool>) -> impl IntoElement {
 /// compositor's name for that screen when it has one.
 fn bar_window(
     display: &Display,
-    monitor: Option<&Monitor>,
+    monitor: Option<&MonitorBrief>,
     services: &Services,
     tray: Option<modules::TrayPart>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
 ) -> AnyElement {
-    let monitor = monitor.map(|monitor| SharedString::from(monitor.name.clone()));
+    let monitor = monitor.map(|monitor| monitor.name.clone());
     let services = services.clone();
     let id = monitor
         .clone()
@@ -423,7 +446,15 @@ mod tests {
 
     #[test]
     fn a_display_finds_its_monitor_by_the_connector_in_its_name() {
-        let monitors: Vec<Monitor> = serde_json::from_str(nsh_hyprland::testing::MONITORS).unwrap();
+        let monitors: Vec<MonitorBrief> =
+            serde_json::from_str::<Vec<nsh_hyprland::Monitor>>(nsh_hyprland::testing::MONITORS)
+                .unwrap()
+                .into_iter()
+                .map(|monitor| MonitorBrief {
+                    name: SharedString::from(monitor.name),
+                    focused: monitor.focused,
+                })
+                .collect();
         let found = monitor_of("AU Optronics 0x222D (eDP-1)", false, &monitors);
         assert_eq!(found.map(|monitor| monitor.name.as_str()), Some("eDP-1"));
         let primary = monitor_of("Some Screen", true, &monitors);
