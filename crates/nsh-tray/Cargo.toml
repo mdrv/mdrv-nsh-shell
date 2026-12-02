@@ -1,0 +1,40 @@
+[package]
+name = "nsh-tray"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The freedesktop system tray (StatusNotifierItem and DBusMenu) as NSH signals"
+keywords = ["nshm", "tray", "statusnotifier", "dbus"]
+publish = false
+
+[dependencies]
+async-io = { version = "2", optional = true }
+freedesktop-icons = "0.4"
+log.workspace = true
+nsh-core.workspace = true
+nsh-dbus = { path = "../nsh-dbus" }
+nsh-service = { path = "../nsh-service" }
+serde = { workspace = true, optional = true }
+system-tray = "0.8"
+thiserror.workspace = true
+zbus = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = [
+    "rt",
+    "net",
+    "sync",
+    "time",
+    "macros",
+] }
+
+[dev-dependencies]
+nsh-engine.workspace = true
+nsh-macros.workspace = true
+nsh-testing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[features]
+testing = ["dep:async-io", "dep:serde", "dep:zbus"]
+
+[lints.rust]
+missing_docs = "warn"
+unreachable_pub = "deny"
