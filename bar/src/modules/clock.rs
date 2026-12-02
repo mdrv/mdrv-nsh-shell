@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::Datelike;
 use nsh_core::{
     desktop::{Display, WindowKind, WindowPointerEvents},
-    element::{AnyElement, SharedString, dynamic},
+    element::{AnyElement, SharedString, spawn, timer},
     prelude::*,
 };
 use nsh_osk::Osk;
@@ -16,6 +16,7 @@ use nsh_upower::Upower;
 
 use super::ui::{self, bar_button, theme};
 use super::{Side, TrayPart, battery, keyboard, system, tray};
+use crate::config::Locale;
 
 /// How far the popup sits from the screen's end, over the clock.
 const CLOCK_INSET: f32 = 160.0;
@@ -24,28 +25,80 @@ const CLOCK_INSET: f32 = 160.0;
 const CELL: f32 = 40.0;
 
 /// The month's names, as the calendar shows them.
-const MONTHS: [&str; 12] = [
-    "Januari",
-    "Februari",
-    "Maret",
-    "April",
-    "Mei",
-    "Juni",
-    "Juli",
-    "Agustus",
-    "September",
-    "Oktober",
-    "November",
-    "Desember",
+/// The months' names, January first, per locale.
+const MONTHS: [[&str; 12]; 2] = [
+    // crate::config::Locale::En
+    [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ],
+    // crate::config::Locale::Id
+    [
+        "Januari",
+        "Februari",
+        "Maret",
+        "April",
+        "Mei",
+        "Juni",
+        "Juli",
+        "Agustus",
+        "September",
+        "Oktober",
+        "November",
+        "Desember",
+    ],
 ];
 
-/// The days' names, Monday first, as the date shows them.
-const DAYS: [&str; 7] = [
-    "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
+/// The days' names, Monday first, as the date shows them, per locale.
+const DAYS: [[&str; 7]; 2] = [
+    // En
+    [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ],
+    // Id
+    [
+        "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
+    ],
 ];
 
-/// The days' short names, Monday first, as the calendar's header has them.
-const DAY_SHORT: [&str; 7] = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+/// The days' short names, Monday first, as the date shows them, per
+/// locale.
+const DAY_SHORT: [[&str; 7]; 2] = [
+    // En
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    // Id
+    ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"],
+];
+
+/// The names of a locale: its months, its days, its days' short forms.
+fn names(
+    locale: Locale,
+) -> (
+    &'static [&'static str; 12],
+    &'static [&'static str; 7],
+    &'static [&'static str; 7],
+) {
+    match locale {
+        Locale::En => (&MONTHS[0], &DAYS[0], &DAY_SHORT[0]),
+        Locale::Id => (&MONTHS[1], &DAYS[1], &DAY_SHORT[1]),
+    }
+}
 
 /// What the clock shows beside itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,18 +162,16 @@ pub(crate) fn right(
     // the mouse.
     let (entered, left, picked) = (showing, showing, showing);
     let entered = move |_: &nsh_core::element::MouseEvent| {
-        log::info!("the clock on screen {on_screen} is hovered");
         entered.set(Some((on_screen, Popup::Date)));
     };
-    let left = move |_: &nsh_core::element::MouseEvent| {
-        if left.get() == Some((on_screen, Popup::Date)) {
-            left.set(None);
-        }
-    };
+    // Leaving the clock clears the date's preview. The popup's own scrim
+    // closes it too, whichever surface the compositor hands the pointer:
+    // Hyprland does not always move it onto the popup when the popup
+    // maps, and does not always keep it on the strip either.
     let picked = move || picked.set(Some((on_screen, Popup::Calendar)));
     let time = if vertical {
-        let (enter_top, leave_top, pick_top) = (entered, left, picked);
-        let (enter_bottom, leave_bottom, pick_bottom) = (entered, left, picked);
+        let (enter_top, pick_top) = (entered, picked);
+        let (enter_bottom, pick_bottom) = (entered, picked);
         view()
             .flex_col()
             .items_center()
@@ -131,7 +182,6 @@ pub(crate) fn right(
                     .number_of_lines(1)
                     .text_color(theme::colors::TEXT)
                     .on_mouse_enter(enter_top)
-                    .on_mouse_leave(leave_top)
                     .on_press(pick_top),
             )
             .child(
@@ -141,7 +191,6 @@ pub(crate) fn right(
                     .number_of_lines(1)
                     .text_color(theme::colors::TEXT)
                     .on_mouse_enter(enter_bottom)
-                    .on_mouse_leave(leave_bottom)
                     .on_press(pick_bottom),
             )
             .into_element()
@@ -153,7 +202,6 @@ pub(crate) fn right(
             .text_color(theme::colors::TEXT)
             .px(px(10.0))
             .on_mouse_enter(entered)
-            .on_mouse_leave(left)
             .on_press(picked)
             .into_element()
     };
@@ -183,95 +231,153 @@ fn clock() -> SharedString {
 /// window opened late keeps the size it first commits with). The panel
 /// sits a strip's height from the edge the strip lies on (`side`), over
 /// the clock's end of the screen.
-pub(crate) fn popup_window(
+/// The date's preview beside the clock: a card-sized window anchored to
+/// the strip's edge over the clock, open only while the date shows. Its
+/// pointer events are box-none, so the card itself takes a press (which
+/// moves to the calendar) and everything else passes through - hovering
+/// off the clock still reaches the strip, whose leave closes the card.
+pub(crate) fn preview_window(
     showing: Showing,
     display: &Display,
     index: usize,
     side: Signal<Side>,
+    locale: Signal<Locale>,
 ) -> AnyElement {
-    let (width, height) = (display.bounds.size.width.0, display.bounds.size.height.0);
-    let (placed, month, booted) = (showing, signal(0), signal(false));
-    let (boot, cover) = (booted, showing);
-    // The first paint gives the compositor a buffer to map the window by
-    // (a paintless window never maps); a moment later the window paints
-    // its scrim and its panel only where a panel shows.
-    set_timeout(Duration::from_millis(600), {
-        let booted = booted.clone();
-        move || booted.set(true)
-    });
+    let width = display.bounds.size.width.0;
+    let height = display.bounds.size.height.0;
+    let (opened, placed, placed_side, cards_locale) = (showing, showing, side, locale);
+
+    // The tray's menus' twin: the whole screen at the menu layer, the
+    // same root, the same scrim, the card inside a dynamic like the menu
+    // panel is. Pressing the card opens the calendar; pressing the scrim
+    // puts the card away.
     nsh_core::element::desktop::window()
         .id(format!("date-{index}"))
         .kind(WindowKind::Panel)
         .display(display.id)
         .default_size(nsh_core::geometry::size(px(width), px(height)))
-        // Always open: a window opened after the start never maps over
-        // the layer shell. When nothing shows, or only the date's
-        // preview, the window paints (almost) nothing and takes no
-        // pointer; the calendar's scrim takes the pointer, and a press
-        // anywhere on it closes the calendar.
-        .open(true)
-        .attributes(move || {
-            let mut attributes = crate::modules::tray::menu_layer();
-            // While nothing shows, or only the date's preview, the
-            // pointer passes through the whole window: the strip under it
-            // keeps the pointer, so hovering off the clock still closes
-            // the preview. The calendar takes it, its scrim closing it.
-            // This is `None` when the window opens (the root takes
-            // nothing then, and a `box-none` window whose root is not
-            // laid out yet would keep the whole surface's input region).
-            attributes.pointer_events = Some(match placed.get() {
-                Some((_, Popup::Calendar)) => WindowPointerEvents::BoxNone,
-                _ => WindowPointerEvents::None,
-            });
-            attributes
+        .attributes(crate::modules::tray::menu_layer())
+        .open(move || {
+            opened
+                .get()
+                .is_some_and(|(screen, popup)| screen == index && matches!(popup, Popup::Date))
         })
         .content(move || {
-            // The content runs once, so everything that changes sits in
-            // one dynamic: the first paint gives the compositor a buffer
-            // to map the window by (a paintless window never maps); a
-            // moment later the window shows the scrim and the panel, or
-            // nothing.
-            let boot = boot.clone();
-            view().w_full().h_full().child(dynamic(move || {
-                if !boot.get() {
-                    return view().w_full().h_full().bg(theme::bar(0.02)).into_element();
-                }
-                // The scrim takes the press as a child: a `box-none`
-                // window's root takes none itself, so its own press
-                // would never count.
-                let advance = cover;
-                view()
-                    .w_full()
-                    .h_full()
-                    .child(view().w_full().h_full().on_press(move || {
-                        advance.set(match advance.get() {
-                            Some((screen, Popup::Date)) => Some((screen, Popup::Calendar)),
-                            _ => None,
-                        });
-                    }))
-                    .child(dynamic(move || {
-                        let Some((screen, popup)) =
-                            placed.get().filter(|(screen, _)| *screen == index)
-                        else {
-                            return None;
-                        };
-                        let panel = view().absolute().child(match popup {
-                            Popup::Date => date_card(),
-                            Popup::Calendar => calendar_card(month),
-                        });
-                        Some(match side.get() {
-                            Side::Top => panel.top(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
-                            Side::Left => panel.left(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
-                            Side::Right => panel.right(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
-                            Side::Bottom => panel.bottom(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
-                        })
-                    }))
-                    .into_element()
-            }))
+            // The card puts itself away a moment after it shows, unless
+            // its press already turned it into the calendar. A spawned
+            // task outlives whichever run of the content armed it.
+            {
+                let placed = placed.clone();
+                spawn(async move {
+                    timer(Duration::from_secs(2)).await;
+                    if matches!(placed.get(), Some((screen, Popup::Date)) if screen == index) {
+                        placed.set(None);
+                    }
+                });
+            }
+            let scrim = placed.clone();
+            view()
+                .w_full()
+                .h_full()
+                .child(view().w_full().h_full().on_press(move || scrim.set(None)))
+                .child(dynamic(move || {
+                    let card = view().absolute().child(
+                        view()
+                            .w(px(280.0))
+                            .h(px(64.0))
+                            .on_press({
+                                let placed = placed.clone();
+                                move || {
+                                    if let Some((screen, Popup::Date)) = placed.get() {
+                                        placed.set(Some((screen, Popup::Calendar)));
+                                    }
+                                }
+                            })
+                            .child(date_card(cards_locale)),
+                    );
+                    Some(match placed_side.get() {
+                        Side::Top => card.top(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
+                        Side::Left => card.left(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
+                        Side::Right => card.right(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
+                        Side::Bottom => card.bottom(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
+                    })
+                }))
         })
         .into_element()
 }
 
+/// The month's calendar beside the clock: the whole screen at the menu
+/// layer with a scrim (like the tray's menus are), open only while the
+/// calendar shows. A press on the scrim closes it.
+pub(crate) fn calendar_window(
+    showing: Showing,
+    display: &Display,
+    index: usize,
+    side: Signal<Side>,
+    locale: Signal<Locale>,
+    month: Signal<i32>,
+) -> AnyElement {
+    let (width, height) = (display.bounds.size.width.0, display.bounds.size.height.0);
+    let (placed, cards_locale, placed_side, placed_month) = (showing, locale, side, month);
+
+    nsh_core::element::desktop::window()
+        .id(format!("cal-{index}"))
+        .kind(WindowKind::Panel)
+        .display(display.id)
+        .default_size(nsh_core::geometry::size(px(width), px(height)))
+        .attributes(|| crate::modules::tray::menu_layer())
+        .open(move || {
+            placed
+                .get()
+                .is_some_and(|(screen, popup)| screen == index && matches!(popup, Popup::Calendar))
+        })
+        .content(move || {
+            let close = {
+                let placed = placed.clone();
+                move || placed.set(None)
+            };
+            let (card, scrim) = (
+                card_at(placed_side.get(), calendar_card(placed_month, cards_locale)),
+                view()
+                    .w_full()
+                    .h_full()
+                    .bg(theme::bar(0.02))
+                    .on_press(close),
+            );
+            view().w_full().h_full().child(scrim).child(card)
+        })
+        .into_element()
+}
+
+/// The layer attributes of the preview: anchored to the strip's edge,
+/// pushed off it by the strip's height and in from the clock's corner by
+/// [`CLOCK_INSET`].
+fn preview_layer(side: Side) -> nsh_core::desktop::WindowAttributes {
+    let mut attributes = crate::shell::layer(side.anchor());
+    // (horizontal, vertical): the in-set from the clock's corner and the
+    // strip's height push the card just over the clock.
+    attributes.screen_margin = Some(Some(nsh_core::geometry::size(
+        px(CLOCK_INSET),
+        px(theme::HEIGHT),
+    )));
+    attributes
+}
+
+/// Positions an absolutely-laid-out card next to the strip's clock for
+/// the given edge, inside a full-screen window.
+fn card_at(side: Side, card: impl nsh_core::element::IntoElement) -> nsh_core::element::AnyElement {
+    let card = view().absolute().child(card);
+    match side {
+        Side::Top => card.top(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
+        Side::Left => card.left(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
+        Side::Right => card.right(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
+        Side::Bottom => card.bottom(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
+    }
+    .into_element()
+}
+
+/// The clear view over where the clock sits on a strip on `side`: as wide
+/// as the clock's text plus a little room, so the pointer may rest or
 /// A panel card: the popup surface itself.
 fn card() -> nsh_core::element::View {
     view()
@@ -285,25 +391,34 @@ fn card() -> nsh_core::element::View {
 }
 
 /// The date card: the weekday and the date, as of now.
-fn date_card() -> AnyElement {
+fn date_card(locale: Signal<Locale>) -> AnyElement {
     card()
         .w(px(280.0))
         .h(px(64.0))
         .justify_center()
         .child(dynamic(move || {
             let date = chrono::Local::now().date_naive();
-            Some(ui::text::label(date_of(date), theme::colors::TEXT))
+            Some(ui::text::label(
+                date_of(date, locale.get()),
+                theme::colors::TEXT,
+            ))
         }))
         .into_element()
 }
 
-/// A date as the popup shows it: `Selasa, 2 Desember 2026`.
-fn date_of(date: chrono::NaiveDate) -> SharedString {
+/// A date as the popup shows it: `Thu, 3 December 2026`, or
+/// `Kamis, 3 Desember 2026` in Indonesian (the full day's name).
+fn date_of(date: chrono::NaiveDate, locale: Locale) -> SharedString {
+    let (months, days, days_short) = names(locale);
+    let index = date.weekday().num_days_from_monday() as usize;
+    let day_name = match locale {
+        Locale::En => days_short[index],
+        Locale::Id => days[index],
+    };
     format!(
         "{day_name}, {day} {month} {year}",
-        day_name = DAYS[date.weekday().num_days_from_monday() as usize],
         day = date.day(),
-        month = MONTHS[date.month0() as usize],
+        month = months[date.month0() as usize],
         year = date.year(),
     )
     .into()
@@ -311,20 +426,23 @@ fn date_of(date: chrono::NaiveDate) -> SharedString {
 
 /// The calendar card: the days' names, then the month's days in weeks,
 /// its arrows turning the months.
-fn calendar_card(month: Signal<i32>) -> AnyElement {
+fn calendar_card(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
     card()
         .w(px(CELL * 7.0 + 24.0))
         .h(px(24.0 + 44.0 + 6.0 + 20.0 + 6.0 + 6.0 * CELL))
         .gap(px(6.0))
-        .child(header(month))
-        .child(view().flex_row().children(DAY_SHORT.map(|name| {
-            view()
-                .w(px(CELL))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(ui::text::label(name, theme::colors::MUTED))
-        })))
+        .child(header(month, locale))
+        .child(dynamic(move || {
+            let (_, _, days_short) = names(locale.get());
+            view().flex_row().children(days_short.map(|name| {
+                view()
+                    .w(px(CELL))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(ui::text::label(name, theme::colors::MUTED))
+            }))
+        }))
         .child(dynamic(move || {
             let offset = month.get();
             let today = chrono::Local::now().date_naive();
@@ -390,7 +508,7 @@ fn calendar_card(month: Signal<i32>) -> AnyElement {
 
 /// The calendar's header: the month turned back, its name and year, and
 /// the month turned on.
-fn header(month: Signal<i32>) -> AnyElement {
+fn header(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
     let (back, on) = (month, month);
     view()
         .flex_row()
@@ -419,7 +537,11 @@ fn header(month: Signal<i32>) -> AnyElement {
                         return None;
                     };
                     Some(ui::text::label(
-                        format!("{} {}", MONTHS[month_of.month0() as usize], month_of.year()),
+                        format!(
+                            "{} {}",
+                            names(locale.get()).0[month_of.month0() as usize],
+                            month_of.year()
+                        ),
                         theme::colors::TEXT,
                     ))
                 })),

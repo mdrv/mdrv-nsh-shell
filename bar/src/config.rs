@@ -13,6 +13,7 @@
 //! export default {
 //!   position: "bottom", // "top", "left" or "right" too
 //!   opacity: { bar: 0.72, keyboard: 1.0 },
+//!   locale: "en", // or "id": the day and month the popup names
 //!   watch: true,
 //! };
 //! ```
@@ -37,19 +38,45 @@ pub(crate) struct Config {
     pub(crate) bar: f32,
     /// The same for the keyboard's surface.
     pub(crate) keyboard: f32,
+    /// The language the day and the month are named in.
+    pub(crate) locale: Locale,
     /// Whether a change of the file applies while the bar runs. Read when
     /// the bar starts; `mdrv-bar reload` applies the file either way.
     pub(crate) watch: bool,
+}
+
+/// The language the popup's day and month are named in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Locale {
+    /// English, as `Thu, 3 December 2026`.
+    #[default]
+    En,
+    /// Indonesian, as `Kamis, 3 Desember 2026`.
+    Id,
+}
+
+impl Locale {
+    pub(crate) fn parse(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "en" | "en-us" | "en_us" => Some(Self::En),
+            "id" | "id-id" | "id_id" => Some(Self::Id),
+            _ => None,
+        }
+    }
 }
 
 impl Config {
     /// The settings as a line for the log.
     pub(crate) fn describe(&self) -> String {
         format!(
-            "the strip on the {} edge at {}, the keyboard at {}{}",
+            "the strip on the {} edge at {}, the keyboard at {}, {}{}",
             self.side.name(),
             self.bar,
             self.keyboard,
+            match self.locale {
+                Locale::En => "days in English",
+                Locale::Id => "days in Indonesian",
+            },
             if self.watch { ", the file watched" } else { "" },
         )
     }
@@ -61,6 +88,7 @@ impl Default for Config {
             side: Side::Bottom,
             bar: 0.72,
             keyboard: 1.0,
+            locale: Locale::En,
             watch: true,
         }
     }
@@ -237,6 +265,18 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                         say(format!("`position` is {shown}: bottom, top, left or right"))
                     })?;
                 }
+                "locale" => {
+                    let value: Option<Value> = root.get("locale").catch(&ctx).map_err(failed)?;
+                    let value = value.ok_or_else(|| say("`locale` is missing".to_owned()))?;
+                    let word = value.get::<String>().unwrap_or_default();
+                    config.locale = Locale::parse(&word).ok_or_else(|| {
+                        let shown = value
+                            .get::<String>()
+                            .map(|word| format!("{word:?}"))
+                            .unwrap_or_else(|_| "neither a word nor a number".to_owned());
+                        say(format!("`locale` is {shown}: en or id"))
+                    })?;
+                }
                 "opacity" => {
                     let value: Value = root.get("opacity").catch(&ctx).map_err(failed)?;
                     let value = value
@@ -271,7 +311,7 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                 }
                 other => {
                     return Err(say(format!(
-                        "`{other}` is not a setting (position, opacity, watch)"
+                        "`{other}` is not a setting (position, locale, opacity, watch)"
                     )));
                 }
             }

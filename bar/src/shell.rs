@@ -275,6 +275,7 @@ pub fn Bar() -> impl IntoElement {
     let side = signal(config.side);
     let bar_opacity = signal(config.bar);
     let keyboard_opacity = signal(config.keyboard);
+    let locale = signal(config.locale);
     // What the user wants, and whether the strip's window is up: the
     // strip slides out before its window goes.
     let shown = signal(true);
@@ -352,6 +353,7 @@ pub fn Bar() -> impl IntoElement {
                         side.set(config.side);
                         bar_opacity.set(config.bar);
                         keyboard_opacity.set(config.keyboard);
+                        locale.set(config.locale);
                         log::info!("the bar's settings: {}", config.describe());
                     }
                     Err(error) => log::error!("{error}; the bar keeps its settings"),
@@ -416,11 +418,12 @@ pub fn Bar() -> impl IntoElement {
                 )];
                 windows.extend(menu);
                 windows.extend(keyboard);
-                windows.push(modules::clock_popup_window(
+                windows.extend(modules::clock_popup_window(
                     clock_showing,
                     display,
                     index,
                     side,
+                    locale,
                 ));
                 windows
             })

@@ -108,8 +108,12 @@ pub(crate) fn clock_popup_window(
     display: &nsh_core::desktop::Display,
     index: usize,
     side: Signal<Side>,
-) -> AnyElement {
-    clock::popup_window(showing, display, index, side)
+    locale: Signal<crate::config::Locale>,
+) -> Vec<AnyElement> {
+    vec![
+        clock::preview_window(showing, display, index, side, locale),
+        clock::calendar_window(showing, display, index, side, locale, signal(0)),
+    ]
 }
 
 /// Opens the menu of the tray's first item that has one, on the first

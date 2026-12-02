@@ -61,7 +61,7 @@ pub(crate) fn battery(upower: Upower, vertical: bool) -> AnyElement {
         let cell = if vertical {
             cell.w_full().h(px(theme::TARGET))
         } else {
-            cell.h_full().px(px(theme::TARGET / 2.0))
+            cell.h_full().px(px(theme::TARGET / 4.0))
         };
         Some(cell.label(label).child(ui::text::label(content, color)))
     })

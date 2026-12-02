@@ -14,7 +14,7 @@ const REFRESH: Duration = Duration::from_secs(2);
 const FULL: f64 = 90.0;
 
 /// Nerd Font glyphs: a stack of memory, and a chip.
-const MEMORY: &str = "\u{f7ca}";
+const MEMORY: &str = "\u{f49b}";
 const CHIP: &str = "\u{f2db}";
 
 /// The share of the machine's memory in use, as `MemTotal` and
@@ -171,7 +171,7 @@ fn use_item(
         let cell = if vertical {
             cell.w_full().h(px(theme::TARGET))
         } else {
-            cell.h_full().px(px(theme::TARGET / 2.0))
+            cell.h_full().px(px(theme::TARGET / 4.0))
         };
         Some(
             cell.label(format!("{what} {percent} percent in use"))
