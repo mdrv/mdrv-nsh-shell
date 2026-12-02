@@ -9,6 +9,7 @@ mod media;
 mod system;
 
 pub(crate) use clock::Showing;
+pub(crate) use workspaces::Showing as WsShowing;
 mod tray;
 mod workspaces;
 
@@ -32,6 +33,8 @@ pub(crate) fn left(
     monitor: Option<SharedString>,
     mpris: Option<Mpris>,
     vertical: bool,
+    ws_showing: WsShowing,
+    on_screen: usize,
 ) -> AnyElement {
     let mut group = if vertical {
         view().flex_col().items_center().w_full()
@@ -43,6 +46,8 @@ pub(crate) fn left(
             hypr.clone(),
             monitor.clone(),
             vertical,
+            ws_showing,
+            on_screen,
         ));
     }
     if let Some(mpris) = mpris.filter(|_| !vertical) {
@@ -114,6 +119,19 @@ pub(crate) fn clock_popup_window(
         clock::preview_window(showing, display, index, side, locale),
         clock::calendar_window(showing, display, index, side, locale, signal(0)),
     ]
+}
+
+/// The card of the screen's hovered workspace: the windows it holds,
+/// a press focusing one.
+pub(crate) fn workspaces_popup_window(
+    showing: WsShowing,
+    hypr: Option<Hyprland>,
+    display: &nsh_core::desktop::Display,
+    index: usize,
+    side: Signal<Side>,
+) -> AnyElement {
+    let hypr = hypr.expect("the workspace's card needs the compositor");
+    workspaces::popup_window(showing, hypr, display, index, side)
 }
 
 /// Opens the menu of the tray's first item that has one, on the first

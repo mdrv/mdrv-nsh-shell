@@ -1,16 +1,38 @@
 //! The workspaces of one monitor, in the compositor's order, with the
 //! selection settling on the current one.
 
+use std::time::Duration;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use nsh_core::{element::AnyElement, prelude::*};
-use nsh_hyprland::{Hyprland, Workspace};
+use nsh_core::{
+    desktop::{Display, WindowKind},
+    element::{AnyElement, MouseEvent, SharedString, dynamic, spawn, timer},
+    prelude::*,
+};
+use nsh_hyprland::{Client, Hyprland, Workspace};
 
 use super::ui::{self, bar_button, theme};
+use super::{Side, tray};
+
+/// Which screen's workspace the pointer is over, or nothing: the
+/// signal behind the workspace's card.
+pub(crate) type Showing = Signal<Option<(usize, i64)>>;
+
+/// How far the card sits from the screen's edge, in points.
+const INSET: f32 = 8.0;
+
+/// A client chip's icon, in points.
+const ICON: f32 = 20.0;
 
 /// The workspaces of `monitor` on `hypr`: in a row along a horizontal
 /// edge, in a column along a vertical one.
-pub(crate) fn workspaces(hypr: Hyprland, monitor: SharedString, vertical: bool) -> AnyElement {
+pub(crate) fn workspaces(
+    hypr: Hyprland,
+    monitor: SharedString,
+    vertical: bool,
+    showing: Showing,
+    on_screen: usize,
+) -> AnyElement {
     let mine = computed({
         let hypr = hypr.clone();
         let monitor = monitor.clone();
@@ -98,6 +120,13 @@ pub(crate) fn workspaces(hypr: Hyprland, monitor: SharedString, vertical: bool) 
                         .selected(is_selected)
                         .vertical(vertical)
                         .accessibility_label(name.clone())
+                        // The card of the workspace the pointer rests on
+                        // opens here; it never closes on a leave, which
+                        // a window opened over the strip fires falsely.
+                        .on_mouse_enter({
+                            let showing = showing.clone();
+                            move |_: &MouseEvent| showing.set(Some((on_screen, id)))
+                        })
                         .on_press({
                             let hypr = hypr.clone();
                             let name = name.clone();
@@ -152,4 +181,168 @@ pub(crate) fn workspaces(hypr: Hyprland, monitor: SharedString, vertical: bool) 
             .bind_translate_x(&fill)
     };
     strip.child(highlight).child(buttons).into_element()
+}
+
+/// The card of the workspace the pointer rests on: the tray menus'
+/// twin, the whole screen with a scrim, the clients of the workspace
+/// in a card at the strip's end. A press on the scrim puts it away;
+/// a press on a client focuses it. It puts itself away after a moment
+/// on its own, since the pointer is the popup's while it shows.
+pub(crate) fn popup_window(
+    showing: Showing,
+    hypr: Hyprland,
+    display: &Display,
+    index: usize,
+    side: Signal<Side>,
+) -> AnyElement {
+    let width = display.bounds.size.width.0;
+    let height = display.bounds.size.height.0;
+    let (opened, placed, placed_side) = (showing.clone(), showing, side);
+
+    nsh_core::element::desktop::window()
+        .id(format!("ws-{index}"))
+        .kind(WindowKind::Panel)
+        .display(display.id)
+        .default_size(nsh_core::geometry::size(px(width), px(height)))
+        .attributes(crate::modules::tray::menu_layer())
+        .open(move || opened.get().is_some_and(|(screen, _)| screen == index))
+        .content(move || {
+            // The card puts itself away a moment after it shows. A
+            // spawned task outlives whichever run of the content armed
+            // it, unlike a timeout, which dies with its owner.
+            {
+                let placed = placed.clone();
+                spawn(async move {
+                    timer(Duration::from_secs(2)).await;
+                    if matches!(placed.get(), Some((screen, _)) if screen == index) {
+                        placed.set(None);
+                    }
+                });
+            }
+            let scrim = placed.clone();
+            view()
+                .w_full()
+                .h_full()
+                .child(view().w_full().h_full().on_press(move || scrim.set(None)))
+                .child(dynamic({
+                    // The content runs per open; the card's dynamic can
+                    // only borrow, so it takes its own copy.
+                    let hypr = hypr.clone();
+                    move || {
+                        let (_, id) = placed.get()?;
+                        let hypr = hypr.clone();
+                        let rows = hypr.clients().with(|all| {
+                            let mut mine: Vec<&Client> = all
+                                .iter()
+                                .filter(|c| c.workspace.id == id && c.is_on_screen())
+                                .collect();
+                            mine.sort_by(|a, b| a.title.cmp(&b.title));
+                            mine.into_iter()
+                                .map(|client| chip(hypr.clone(), client))
+                                .collect::<Vec<_>>()
+                        });
+                        let card = view()
+                            .absolute()
+                            .child(card(rows, hypr, id, placed_side.get()));
+                        Some(match placed_side.get() {
+                            Side::Top => card.top(px(theme::HEIGHT)).left(px(INSET)),
+                            Side::Left => card.left(px(theme::HEIGHT)).top(px(INSET)),
+                            Side::Right => card.right(px(theme::HEIGHT)).top(px(INSET)),
+                            Side::Bottom => card.bottom(px(theme::HEIGHT)).left(px(INSET)),
+                        })
+                    }
+                }))
+        })
+        .into_element()
+}
+
+/// One window of the workspace: its app's icon beside its title, and a
+/// press that brings it to the front.
+fn chip(hypr: Hyprland, client: &Client) -> nsh_core::element::AnyElement {
+    let title = if client.title.is_empty() {
+        client.class.clone()
+    } else {
+        client.title.clone()
+    };
+    let (chip_hypr, address) = (hypr.clone(), client.address.clone());
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(theme::GAP))
+        .rounded(px(theme::RADIUS))
+        .child(client_icon(client))
+        .child(ui::text::ellipsis(title, theme::colors::TEXT))
+        .on_press(move || {
+            let hypr = chip_hypr.clone();
+            let address = address.clone();
+            spawn(async move {
+                if let Err(e) = hypr
+                    .dispatch(format!("focuswindow address:{address}"))
+                    .await
+                {
+                    log::warn!("focus {address}: {e}");
+                }
+            });
+        })
+        .into_element()
+}
+
+/// The client's app icon from the icon theme, by its class, or its
+/// first letter where the theme has nothing.
+fn client_icon(client: &Client) -> nsh_core::element::AnyElement {
+    let size = nsh_core::geometry::size(px(ICON), px(ICON));
+    // The image element rasters bitmaps, so an svg theme icon counts
+    // as none and the initial stands in for it.
+    let path = nsh_tray::model::theme_icon(client.class.trim(), None, 32)
+        .or_else(|| nsh_tray::model::theme_icon(client.initial_class.trim(), None, 32))
+        .filter(|path| path.extension().is_none_or(|extension| extension != "svg"));
+    if let Some(path) = path {
+        return image(
+            nsh_core::element::ImageSrc::from(path.to_string_lossy().into_owned()).size(size),
+        )
+        .into_element();
+    }
+    let initial = client
+        .class
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".to_owned());
+    view()
+        .w(px(ICON))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .child(ui::text::label(initial, theme::colors::MUTED))
+        .into_element()
+}
+
+/// The card around the workspace's clients, or a word where it has
+/// none.
+fn card(
+    rows: Vec<nsh_core::element::AnyElement>,
+    hypr: Hyprland,
+    id: i64,
+    _side: Side,
+) -> nsh_core::element::AnyElement {
+    let mut card = view()
+        .w(px(280.0))
+        .flex_col()
+        .gap(px(theme::GAP))
+        .p(px(12.0))
+        .rounded(px(theme::RADIUS))
+        .bg(theme::colors::SURFACE)
+        .border_1()
+        .border_color(theme::colors::BORDER)
+        .shadow_lg();
+    if rows.is_empty() {
+        card = card.child(ui::text::label(
+            format!("workspace {id} has no windows"),
+            theme::colors::MUTED,
+        ));
+    } else {
+        card = card.children(rows);
+    }
+    card.into_element()
 }

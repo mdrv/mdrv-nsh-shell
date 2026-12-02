@@ -282,6 +282,7 @@ pub fn Bar() -> impl IntoElement {
     let mounted = signal(false);
     // Which screen's clock shows what beside itself, or nothing.
     let clock_showing = signal(None);
+    let ws_showing: modules::WsShowing = signal(None);
     spawn(async move {
         if !desktop_el::register_global_shortcut(TOGGLE, move || shown.set(!shown.get())).await {
             log::warn!(
@@ -414,6 +415,7 @@ pub fn Bar() -> impl IntoElement {
                     side,
                     bar_opacity,
                     clock_showing,
+                    ws_showing,
                     index,
                 )];
                 windows.extend(menu);
@@ -424,6 +426,13 @@ pub fn Bar() -> impl IntoElement {
                     index,
                     side,
                     locale,
+                ));
+                windows.push(modules::workspaces_popup_window(
+                    ws_showing,
+                    services.hypr.clone(),
+                    display,
+                    index,
+                    side,
                 ));
                 windows
             })
@@ -513,6 +522,7 @@ fn bar_window(
     side: Signal<Side>,
     opacity: Signal<f32>,
     showing: modules::Showing,
+    ws_showing: modules::WsShowing,
     on_screen: usize,
 ) -> AnyElement {
     let monitor = monitor.map(|monitor| monitor.name.clone());
@@ -538,6 +548,7 @@ fn bar_window(
                 side,
                 opacity,
                 showing,
+                ws_showing,
                 on_screen,
             )
         })
@@ -556,6 +567,7 @@ fn strip(
     side: Signal<Side>,
     opacity: Signal<f32>,
     showing: modules::Showing,
+    ws_showing: modules::WsShowing,
     on_screen: usize,
 ) -> impl IntoElement {
     // The strip's way out past its edge, one way per edge: the window
@@ -610,6 +622,8 @@ fn strip(
             monitor,
             services.mpris.clone(),
             vertical,
+            ws_showing,
+            on_screen,
         ))
         .children(modules::center(services.hypr.clone(), vertical))
         .child(view().flex_1())
