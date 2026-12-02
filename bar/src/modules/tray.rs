@@ -288,7 +288,7 @@ pub(crate) fn panel(tray: &Tray, menus: Menus) -> AnyElement {
 
 /// The attributes of a menu window: the whole screen at the overlay
 /// level, keeping no room and taking no keyboard.
-fn menu_layer() -> WindowAttributes {
+pub(crate) fn menu_layer() -> WindowAttributes {
     let mut attributes = crate::shell::layer(WindowAnchor::All);
     attributes.level = Some(WindowLevel::AboveDock);
     attributes

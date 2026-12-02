@@ -279,6 +279,8 @@ pub fn Bar() -> impl IntoElement {
     // strip slides out before its window goes.
     let shown = signal(true);
     let mounted = signal(false);
+    // Which screen's clock shows what beside itself, or nothing.
+    let clock_showing = signal(None);
     spawn(async move {
         if !desktop_el::register_global_shortcut(TOGGLE, move || shown.set(!shown.get())).await {
             log::warn!(
@@ -409,9 +411,17 @@ pub fn Bar() -> impl IntoElement {
                     mounted,
                     side,
                     bar_opacity,
+                    clock_showing,
+                    index,
                 )];
                 windows.extend(menu);
                 windows.extend(keyboard);
+                windows.push(modules::clock_popup_window(
+                    clock_showing,
+                    display,
+                    index,
+                    side,
+                ));
                 windows
             })
             .collect::<Vec<_>>()
@@ -499,6 +509,8 @@ fn bar_window(
     mounted: Signal<bool>,
     side: Signal<Side>,
     opacity: Signal<f32>,
+    showing: modules::Showing,
+    on_screen: usize,
 ) -> AnyElement {
     let monitor = monitor.map(|monitor| monitor.name.clone());
     let services = services.clone();
@@ -522,6 +534,8 @@ fn bar_window(
                 mounted,
                 side,
                 opacity,
+                showing,
+                on_screen,
             )
         })
         .into_element()
@@ -538,6 +552,8 @@ fn strip(
     mounted: Signal<bool>,
     side: Signal<Side>,
     opacity: Signal<f32>,
+    showing: modules::Showing,
+    on_screen: usize,
 ) -> impl IntoElement {
     // The strip's way out past its edge, one way per edge: the window
     // opens with the strip there, and it slides in.
@@ -601,6 +617,8 @@ fn strip(
             services.osk.clone(),
             vertical,
             side.get_untracked(),
+            on_screen,
+            showing,
         ))
 }
 

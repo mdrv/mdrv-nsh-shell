@@ -62,7 +62,19 @@ fn run() -> std::process::ExitCode {
 
     env_logger::init();
     nsh_platform_linux::run_app(
-        nsh_platform_linux::AppSource::Rust(nsh_platform_linux::Root::of::<mdrv_bar::Bar>()),
+        // The clock's popup window is an always-open layer window that
+        // lets the pointer through wherever nothing shows
+        // (`pointerEvents`), which needs the windows capability's
+        // `overlay`: click-through is granted only when declared.
+        nsh_platform_linux::AppSource::Rust(
+            nsh_platform_linux::Root::of::<mdrv_bar::Bar>().capabilities({
+                let mut capabilities = nsh_core::access::Capabilities::all();
+                if let Some(windows) = capabilities.windows.as_mut() {
+                    windows.overlay = true;
+                }
+                capabilities
+            }),
+        ),
         nsh_platform_linux::AppOptions {
             app_id: "dev.mdrv.bar".into(),
             title: "Bar".into(),

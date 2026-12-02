@@ -7,6 +7,8 @@ mod clock;
 pub(crate) mod keyboard;
 mod media;
 mod system;
+
+pub(crate) use clock::Showing;
 mod tray;
 mod workspaces;
 
@@ -59,7 +61,8 @@ pub(crate) fn center(hypr: Option<Hyprland>, vertical: bool) -> Option<AnyElemen
 
 /// The strip's right end (its bottom, along a vertical edge): the tray's
 /// items, the battery, the clock, the keyboard, and the way to hide the
-/// strip.
+/// strip. Hovering the clock shows the date (`on_screen` is this
+/// screen's index in `showing`'s pairs), pressing it the calendar.
 pub(crate) fn right(
     hide: impl Fn() + 'static,
     upower: Option<Upower>,
@@ -67,8 +70,10 @@ pub(crate) fn right(
     osk: Option<Osk>,
     vertical: bool,
     side: Side,
+    on_screen: usize,
+    showing: clock::Showing,
 ) -> AnyElement {
-    clock::right(hide, upower, tray, osk, vertical, side)
+    clock::right(hide, upower, tray, osk, vertical, side, on_screen, showing)
 }
 
 /// The tray's items of one screen, and the menus they open.
@@ -94,6 +99,17 @@ pub(crate) fn menu_window(
     side: Signal<Side>,
 ) -> AnyElement {
     tray::menu_window(tray, menus, display, index, side)
+}
+
+/// The clock's popup window of screen `index` (see [`clock::popup_window`]),
+/// its panel beside the strip on `side`.
+pub(crate) fn clock_popup_window(
+    showing: clock::Showing,
+    display: &nsh_core::desktop::Display,
+    index: usize,
+    side: Signal<Side>,
+) -> AnyElement {
+    clock::popup_window(showing, display, index, side)
 }
 
 /// Opens the menu of the tray's first item that has one, on the first
