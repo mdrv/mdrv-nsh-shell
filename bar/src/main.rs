@@ -32,11 +32,8 @@ fn run() -> std::process::ExitCode {
 
 #[cfg(target_os = "linux")]
 fn send(word: &str) -> std::process::ExitCode {
-    let command = match word {
-        "toggle" => mdrv_bar::ipc::Command::Toggle,
-        "show" => mdrv_bar::ipc::Command::Show,
-        "hide" => mdrv_bar::ipc::Command::Hide,
-        _ => return usage(),
+    let Some(command) = mdrv_bar::ipc::Command::parse(word) else {
+        return usage();
     };
     let Some(path) = mdrv_bar::ipc::socket_path() else {
         return std::process::ExitCode::FAILURE;
@@ -52,7 +49,7 @@ fn send(word: &str) -> std::process::ExitCode {
 
 #[cfg(target_os = "linux")]
 fn usage() -> std::process::ExitCode {
-    eprintln!("usage: mdrv-bar [toggle | show | hide]");
+    eprintln!("usage: mdrv-bar [toggle | show | hide | menu]");
     std::process::ExitCode::from(2)
 }
 

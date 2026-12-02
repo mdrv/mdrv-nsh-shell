@@ -1,4 +1,4 @@
-//! The bar's command socket: `mdrv-bar toggle` (or `show` / `hide`) writes
+//! The bar's command socket: `mdrv-bar toggle` (or `show` / `hide` / `menu`) writes
 //! one word to it, as `qs ipc call bar toggle` did for the QuickShell bar,
 //! so a compositor key binding can hide and show the strip. The engine
 //! thread awaits [`Commands`] (crate-private); a thread of its own reads the socket.
@@ -23,6 +23,8 @@ pub enum Command {
     Show,
     /// Hide it.
     Hide,
+    /// Open the menu of the tray's first item that has one, or close it.
+    Menu,
 }
 
 impl Command {
@@ -30,14 +32,17 @@ impl Command {
     pub fn as_word(self) -> &'static str {
         match self {
             Self::Toggle => "toggle",
+            Self::Menu => "menu",
             Self::Show => "show",
             Self::Hide => "hide",
         }
     }
 
-    fn parse(word: &str) -> Option<Self> {
+    /// The command of `word`, when it is one.
+    pub fn parse(word: &str) -> Option<Self> {
         match word.trim() {
             "toggle" => Some(Self::Toggle),
+            "menu" => Some(Self::Menu),
             "show" => Some(Self::Show),
             "hide" => Some(Self::Hide),
             _ => None,

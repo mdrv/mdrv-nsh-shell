@@ -5,15 +5,27 @@ use std::time::Duration;
 use nsh_core::{element::AnyElement, prelude::*};
 use nsh_upower::Upower;
 
-use super::battery;
 use super::ui::{self, bar_button, theme};
+use super::{TrayPart, battery, tray};
 
 /// The right end of the strip: the battery (when there is one to show),
 /// a hairline, the clock, the hide button.
-pub(crate) fn right(hide: impl Fn() + 'static, upower: Option<Upower>) -> AnyElement {
+pub(crate) fn right(
+    hide: impl Fn() + 'static,
+    upower: Option<Upower>,
+    tray: Option<TrayPart>,
+) -> AnyElement {
     let now = signal(clock());
     set_interval(Duration::from_secs(1), move || now.set(clock()));
     let mut row = view().flex_row().items_center().h_full();
+    if let Some(part) = tray {
+        row = row.child(ui::text::separator()).child(tray::tray(
+            part.tray,
+            part.menus,
+            part.display,
+            part.width,
+        ));
+    }
     if let Some(upower) = upower {
         row = row
             .child(ui::text::separator())

@@ -26,6 +26,28 @@ use crate::{
     ui::{self, theme},
 };
 
+/// The services the strip reads, those the machine answers with; a strip
+/// shows what it has and nothing for the rest.
+#[derive(Clone)]
+struct Services {
+    /// The compositor, when its sockets were found.
+    hypr: Option<Hyprland>,
+    /// The session bus's players, when it answers.
+    mpris: Option<Mpris>,
+    /// The system bus's power daemon, when it answers.
+    upower: Option<Upower>,
+}
+
+impl std::fmt::Debug for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Services")
+            .field("hypr", &self.hypr.is_some())
+            .field("mpris", &self.mpris.is_some())
+            .field("upower", &self.upower.is_some())
+            .finish()
+    }
+}
+
 /// The keystroke that shows or hides the strip where the desktop's global
 /// shortcuts take it.
 pub(crate) const TOGGLE: &str = "super+b";
@@ -38,7 +60,7 @@ const BOTTOM: WindowAnchor = WindowAnchor::FullBottom;
 
 /// Layer attributes for a window along `anchor` with no margin, no room
 /// kept for it, no keyboard, and the content's colored views shaping it.
-fn layer(anchor: WindowAnchor) -> WindowAttributes {
+pub(crate) fn layer(anchor: WindowAnchor) -> WindowAttributes {
     let mut attributes = WindowAttributes::default();
     attributes.screen_anchor = Some(Some(anchor));
     attributes.screen_margin = Some(Some(size(px(0.0), px(0.0))));
@@ -92,6 +114,20 @@ pub fn Bar() -> impl IntoElement {
             None
         }
     };
+    let tray = match nsh_tray::Tray::connect() {
+        Ok(tray) => Some(tray),
+        Err(e) => {
+            log::warn!("tray: {e}; the strip shows no tray items");
+            None
+        }
+    };
+    let menus = modules::menus();
+    let services = Services {
+        hypr,
+        mpris,
+        upower,
+    };
+    let command_tray = tray.clone();
     // What the user wants, and whether the strip's window is up: the
     // strip slides out before its window goes.
     let shown = signal(true);
@@ -127,13 +163,19 @@ pub fn Bar() -> impl IntoElement {
                     Command::Toggle => shown.set(!shown.get_untracked()),
                     Command::Show => shown.set(true),
                     Command::Hide => shown.set(false),
+                    Command::Menu => {
+                        if let Some(tray) = &command_tray {
+                            modules::first_menu(tray, menus);
+                        }
+                    }
                 }
             }
         });
     }
 
     let displays = desktop_el::displays();
-    let monitors = hypr
+    let monitors = services
+        .hypr
         .clone()
         .map(|hypr| computed(move || hypr.monitors().get()));
     // One strip per screen, built again when the compositor's monitors
@@ -145,17 +187,23 @@ pub fn Bar() -> impl IntoElement {
             .unwrap_or_default();
         displays
             .iter()
-            .map(|display| {
+            .enumerate()
+            .flat_map(|(index, display)| {
                 let monitor = monitor_of(&display.name, display.primary, &monitors);
-                bar_window(
-                    display,
-                    monitor,
-                    hypr.clone(),
-                    mpris.clone(),
-                    upower.clone(),
-                    shown,
-                    mounted,
-                )
+                let tray_part = tray.clone().map(|tray| modules::TrayPart {
+                    tray: tray.clone(),
+                    menus,
+                    display: index,
+                    width: display.bounds.size.width.0,
+                });
+                let menu = tray
+                    .clone()
+                    .map(|tray| modules::menu_window(tray, menus, display, index));
+                let mut windows = vec![bar_window(
+                    display, monitor, &services, tray_part, shown, mounted,
+                )];
+                windows.extend(menu);
+                windows
             })
             .collect::<Vec<_>>()
     });
@@ -206,13 +254,13 @@ fn reveal(shown: Signal<bool>) -> impl IntoElement {
 fn bar_window(
     display: &Display,
     monitor: Option<&Monitor>,
-    hypr: Option<Hyprland>,
-    mpris: Option<Mpris>,
-    upower: Option<Upower>,
+    services: &Services,
+    tray: Option<modules::TrayPart>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
 ) -> AnyElement {
     let monitor = monitor.map(|monitor| SharedString::from(monitor.name.clone()));
+    let services = services.clone();
     let id = monitor
         .clone()
         .map(|name| format!("bar-{name}"))
@@ -225,10 +273,9 @@ fn bar_window(
         .open(move || mounted.get())
         .content(move || {
             strip(
-                hypr.clone(),
                 monitor.clone(),
-                mpris.clone(),
-                upower.clone(),
+                services.clone(),
+                tray.clone(),
                 shown,
                 mounted,
             )
@@ -239,10 +286,9 @@ fn bar_window(
 /// The strip on its monitor: it arrives from below the screen's edge and
 /// leaves toward it.
 fn strip(
-    hypr: Option<Hyprland>,
     monitor: Option<SharedString>,
-    mpris: Option<Mpris>,
-    upower: Option<Upower>,
+    services: Services,
+    tray: Option<modules::TrayPart>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
 ) -> impl IntoElement {
@@ -275,10 +321,18 @@ fn strip(
         .bg(theme::colors::BAR)
         .select_none()
         .bind_translate_y(&y)
-        .child(modules::left(hypr.clone(), monitor, mpris.clone()))
-        .child(modules::center(hypr))
+        .child(modules::left(
+            services.hypr.clone(),
+            monitor,
+            services.mpris.clone(),
+        ))
+        .child(modules::center(services.hypr.clone()))
         .child(view().flex_1())
-        .child(modules::right(move || shown.set(false), upower))
+        .child(modules::right(
+            move || shown.set(false),
+            services.upower.clone(),
+            tray,
+        ))
 }
 
 /// Moves `value` to `to` in the strip's time, or at once when the user
@@ -312,6 +366,7 @@ mod tests {
                     Command::Toggle => shown.set(!shown.get_untracked()),
                     Command::Show => shown.set(true),
                     Command::Hide => shown.set(false),
+                    Command::Menu => {}
                 }
             }
         });

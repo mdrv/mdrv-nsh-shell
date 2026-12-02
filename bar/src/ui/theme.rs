@@ -54,6 +54,9 @@ pub(crate) mod colors {
     pub(crate) const URGENT: AdaptiveColor = tone(0xeb4d4b, 1.0);
     /// The keyboard's ring.
     pub(crate) const FOCUS: AdaptiveColor = tone(0xffffff, 0.6);
+
+    /// The edge of a menu's panel.
+    pub(crate) const BORDER: AdaptiveColor = tone(0xffffff, 0.15);
     /// A battery below a seventh.
     pub(crate) const CRITICAL: AdaptiveColor = tone(0xe74c3c, 1.0);
     /// A battery below a third.

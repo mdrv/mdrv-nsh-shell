@@ -2864,6 +2864,7 @@ dependencies = [
  "nsh-mpris",
  "nsh-platform-linux",
  "nsh-testing",
+ "nsh-tray",
  "nsh-upower",
  "serde_json",
  "tempfile",
