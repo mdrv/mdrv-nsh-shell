@@ -1,19 +1,22 @@
-//! The clock, in the machine's time zone, and the way to hide the strip.
+//! The clock, in the machine's time zone, the keyboard, and the way to
+//! hide the strip.
 
 use std::time::Duration;
 
 use nsh_core::{element::AnyElement, prelude::*};
+use nsh_osk::Osk;
 use nsh_upower::Upower;
 
 use super::ui::{self, bar_button, theme};
-use super::{TrayPart, battery, tray};
+use super::{TrayPart, battery, keyboard, tray};
 
 /// The right end of the strip: the battery (when there is one to show),
-/// a hairline, the clock, the hide button.
+/// a hairline, the clock, the keyboard (when there is one), the hide button.
 pub(crate) fn right(
     hide: impl Fn() + 'static,
     upower: Option<Upower>,
     tray: Option<TrayPart>,
+    osk: Option<Osk>,
 ) -> AnyElement {
     let now = signal(clock());
     set_interval(Duration::from_secs(1), move || now.set(clock()));
@@ -40,6 +43,7 @@ pub(crate) fn right(
                 .text_color(theme::colors::TEXT)
                 .px(px(10.0)),
         )
+        .children(osk.map(keyboard::toggle))
         .child(
             bar_button()
                 .accessibility_label("Hide the bar")

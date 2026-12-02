@@ -1,12 +1,15 @@
-//! The bar's windows: a strip along the bottom edge of every screen, and
-//! the sliver that brings a hidden strip back. The strip keeps no room for
-//! itself (`exclusiveZone: none`), as the QuickShell bar did: windows go
-//! under it and the compositor's gaps keep them clear of it.
+//! The bar's windows: a strip along the bottom edge of every screen, the
+//! sliver that brings a hidden strip back, and the on-screen keyboard
+//! ([`osk`]) above the strip. The strip keeps no room for itself
+//! (`exclusiveZone: none`), as the QuickShell bar did: windows go under it
+//! and the compositor's gaps keep them clear of it. The keyboard does keep
+//! room, so the windows move up for it.
 //!
 //! `mdrv-bar toggle` hides and shows the strip from a compositor key
 //! binding (the command socket), `super+b` does the same where the
 //! desktop's global shortcuts take it ([`TOGGLE`]), and the strip's last
-//! button hides it.
+//! button hides it. `mdrv-bar osk` and the strip's keyboard button show
+//! the keyboard and hide it.
 
 use nsh_core::{
     desktop::{
@@ -18,11 +21,12 @@ use nsh_core::{
 };
 use nsh_hyprland::{Hyprland, Monitor};
 use nsh_mpris::Mpris;
+use nsh_osk::Osk;
 use nsh_upower::Upower;
 
 use crate::{
     ipc::{self, Command},
-    modules,
+    modules, osk,
     ui::{self, theme},
 };
 
@@ -36,6 +40,10 @@ struct Services {
     mpris: Option<Mpris>,
     /// The system bus's power daemon, when it answers.
     upower: Option<Upower>,
+    /// The on-screen keyboard, when its keymap compiled: it reaches the
+    /// compositor's virtual keyboard from a thread, and comes back on its
+    /// own while it cannot.
+    osk: Option<Osk>,
 }
 
 impl std::fmt::Debug for Services {
@@ -44,6 +52,7 @@ impl std::fmt::Debug for Services {
             .field("hypr", &self.hypr.is_some())
             .field("mpris", &self.mpris.is_some())
             .field("upower", &self.upower.is_some())
+            .field("osk", &self.osk.is_some())
             .finish()
     }
 }
@@ -121,13 +130,22 @@ pub fn Bar() -> impl IntoElement {
             None
         }
     };
+    let keyboard = match Osk::connect() {
+        Ok(keyboard) => Some(keyboard),
+        Err(e) => {
+            log::warn!("osk: {e}; the strip shows no keyboard");
+            None
+        }
+    };
     let menus = modules::menus();
     let services = Services {
         hypr,
         mpris,
         upower,
+        osk: keyboard,
     };
     let command_tray = tray.clone();
+    let command_osk = services.osk.clone();
     // What the user wants, and whether the strip's window is up: the
     // strip slides out before its window goes.
     let shown = signal(true);
@@ -168,6 +186,11 @@ pub fn Bar() -> impl IntoElement {
                             modules::first_menu(tray, menus);
                         }
                     }
+                    Command::Osk => {
+                        if let Some(keyboard) = &command_osk {
+                            keyboard.toggle();
+                        }
+                    }
                 }
             }
         });
@@ -199,10 +222,15 @@ pub fn Bar() -> impl IntoElement {
                 let menu = tray
                     .clone()
                     .map(|tray| modules::menu_window(tray, menus, display, index));
+                let keyboard = services
+                    .osk
+                    .clone()
+                    .map(|keyboard| osk::window(keyboard, display, index, shown));
                 let mut windows = vec![bar_window(
                     display, monitor, &services, tray_part, shown, mounted,
                 )];
                 windows.extend(menu);
+                windows.extend(keyboard);
                 windows
             })
             .collect::<Vec<_>>()
@@ -332,6 +360,7 @@ fn strip(
             move || shown.set(false),
             services.upower.clone(),
             tray,
+            services.osk.clone(),
         ))
 }
 
@@ -366,7 +395,7 @@ mod tests {
                     Command::Toggle => shown.set(!shown.get_untracked()),
                     Command::Show => shown.set(true),
                     Command::Hide => shown.set(false),
-                    Command::Menu => {}
+                    Command::Menu | Command::Osk => {}
                 }
             }
         });

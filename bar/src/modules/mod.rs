@@ -4,6 +4,7 @@
 mod active_window;
 mod battery;
 mod clock;
+pub(crate) mod keyboard;
 mod media;
 mod tray;
 mod workspaces;
@@ -11,6 +12,7 @@ mod workspaces;
 use nsh_core::{element::AnyElement, prelude::*};
 use nsh_hyprland::Hyprland;
 use nsh_mpris::Mpris;
+use nsh_osk::Osk;
 use nsh_tray::Tray;
 use nsh_upower::Upower;
 
@@ -41,14 +43,15 @@ pub(crate) fn center(hypr: Option<Hyprland>) -> AnyElement {
     active_window::center(hypr)
 }
 
-/// The strip's right end: the tray's items, the battery, the clock, and
-/// the way to hide the strip.
+/// The strip's right end: the tray's items, the battery, the clock, the
+/// keyboard, and the way to hide the strip.
 pub(crate) fn right(
     hide: impl Fn() + 'static,
     upower: Option<Upower>,
     tray: Option<TrayPart>,
+    osk: Option<Osk>,
 ) -> AnyElement {
-    clock::right(hide, upower, tray)
+    clock::right(hide, upower, tray, osk)
 }
 
 /// The tray's items of one screen, and the menus they open.

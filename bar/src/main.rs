@@ -1,5 +1,6 @@
 //! Runs the bar on the machine's native backend (`cargo run`), or with a
-//! command (`toggle`, `show`, `hide`) sends it to the bar already running.
+//! command (`toggle`, `show`, `hide`, `menu`, `osk`) sends it to the bar
+//! already running.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
@@ -49,7 +50,7 @@ fn send(word: &str) -> std::process::ExitCode {
 
 #[cfg(target_os = "linux")]
 fn usage() -> std::process::ExitCode {
-    eprintln!("usage: mdrv-bar [toggle | show | hide | menu]");
+    eprintln!("usage: mdrv-bar [toggle | show | hide | menu | osk]");
     std::process::ExitCode::from(2)
 }
 

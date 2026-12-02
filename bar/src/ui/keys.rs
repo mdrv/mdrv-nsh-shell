@@ -1,0 +1,73 @@
+//! A key of the on-screen keyboard.
+
+use nsh_core::prelude::*;
+
+use super::theme;
+
+/// The props of [`key_button`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub(crate) struct KeyButtonProps {
+    /// What the key shows.
+    pub(crate) label: Prop<SharedString>,
+    /// The key's width in keys.
+    #[prop(default = 1.0)]
+    pub(crate) units: Prop<f32>,
+    /// The key does something (shift, backspace, enter): it stands out.
+    #[prop(default)]
+    pub(crate) action: Prop<bool>,
+    /// The key is on (a latched shift).
+    #[prop(default)]
+    pub(crate) lit: Prop<bool>,
+    /// What it is to screen readers, when its label is a glyph.
+    pub(crate) accessibility_label: Prop<Option<SharedString>>,
+}
+
+/// What a [`key_button`] reports: the touch went down, and it went up.
+#[derive(Debug, Clone, PartialEq, Event)]
+pub(crate) enum KeyButtonEvent {
+    /// The touch went down: the key types now.
+    Down,
+    /// The touch went up.
+    Up,
+}
+
+/// A key of the keyboard: a row high and as wide as its units (`flexGrow`,
+/// so the keys of a row share its width), `nsh_base`'s button with the
+/// key's fill (an action's is lighter, a latched shift is the selection's),
+/// a wash while pressed, and a ring for the keyboard. It reports the touch
+/// going down and up separately, so a held key can repeat.
+#[component]
+pub(crate) fn KeyButton(props: KeyButtonProps, cx: Scope<KeyButtonEvent>) -> impl IntoElement {
+    let (lit, action) = (props.lit, props.action);
+    nsh_base::button()
+        .accessibility_label(props.accessibility_label)
+        .role(Some(AccessibilityRole::KeyboardKey))
+        .h(px(theme::osk::ROW))
+        .min_w(px(0.0))
+        .flex_grow(props.units)
+        .flex_shrink_0()
+        .rounded(px(theme::RADIUS))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .bg(move || match (lit.get(), action.get()) {
+            (true, _) => theme::colors::SELECTED,
+            (false, true) => theme::colors::KEY_ACTION,
+            (false, false) => theme::colors::KEY,
+        })
+        .transition_colors()
+        .duration(theme::motion::INSTANT.duration_ms)
+        .active(|s| s.bg(theme::colors::ACTIVE))
+        .focus_visible(|s| s.border_1().border_color(theme::colors::FOCUS))
+        .on_press_down(move || cx.emit(KeyButtonEvent::Down))
+        .on_press_up(move || cx.emit(KeyButtonEvent::Up))
+        .child(
+            text(props.label)
+                .font_family(theme::FONT)
+                .text_size(px(theme::osk::TEXT))
+                .font_weight(FontWeight::MEDIUM)
+                .number_of_lines(1)
+                .text_color(theme::colors::TEXT),
+        )
+        .into_element()
+}

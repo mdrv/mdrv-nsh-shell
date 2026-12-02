@@ -54,6 +54,10 @@ pub(crate) mod colors {
     pub(crate) const URGENT: AdaptiveColor = tone(0xeb4d4b, 1.0);
     /// The keyboard's ring.
     pub(crate) const FOCUS: AdaptiveColor = tone(0xffffff, 0.6);
+    /// A key of the on-screen keyboard.
+    pub(crate) const KEY: AdaptiveColor = tone(0x3a4150, 1.0);
+    /// A key of the keyboard that does something (shift, backspace, enter).
+    pub(crate) const KEY_ACTION: AdaptiveColor = tone(0x4d5666, 1.0);
 
     /// The edge of a menu's panel.
     pub(crate) const BORDER: AdaptiveColor = tone(0xffffff, 0.15);
@@ -63,6 +67,17 @@ pub(crate) mod colors {
     pub(crate) const WARNING: AdaptiveColor = tone(0xf39c12, 1.0);
     /// A battery being filled.
     pub(crate) const CHARGING: AdaptiveColor = tone(0x26a65b, 1.0);
+}
+
+/// The on-screen keyboard's sizes: a key is a finger's target, taller than
+/// the strip's controls, and the keys fill the screen's width.
+pub(crate) mod osk {
+    /// A key's height.
+    pub(crate) const ROW: f32 = 52.0;
+    /// Between the keys, and around them.
+    pub(crate) const GAP: f32 = 6.0;
+    /// A key's text.
+    pub(crate) const TEXT: f32 = 20.0;
 }
 
 /// The strip's motion: the pointer's feedback is instant, a change of

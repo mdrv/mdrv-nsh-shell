@@ -1,4 +1,4 @@
-//! The bar's command socket: `mdrv-bar toggle` (or `show` / `hide` / `menu`) writes
+//! The bar's command socket: `mdrv-bar toggle` (or `show` / `hide` / `menu` / `osk`) writes
 //! one word to it, as `qs ipc call bar toggle` did for the QuickShell bar,
 //! so a compositor key binding can hide and show the strip. The engine
 //! thread awaits [`Commands`] (crate-private); a thread of its own reads the socket.
@@ -25,6 +25,8 @@ pub enum Command {
     Hide,
     /// Open the menu of the tray's first item that has one, or close it.
     Menu,
+    /// Show the on-screen keyboard, or hide it.
+    Osk,
 }
 
 impl Command {
@@ -33,6 +35,7 @@ impl Command {
         match self {
             Self::Toggle => "toggle",
             Self::Menu => "menu",
+            Self::Osk => "osk",
             Self::Show => "show",
             Self::Hide => "hide",
         }
@@ -43,6 +46,7 @@ impl Command {
         match word.trim() {
             "toggle" => Some(Self::Toggle),
             "menu" => Some(Self::Menu),
+            "osk" => Some(Self::Osk),
             "show" => Some(Self::Show),
             "hide" => Some(Self::Hide),
             _ => None,
@@ -161,6 +165,7 @@ mod tests {
         assert_eq!(Command::parse("toggle\n"), Some(Command::Toggle));
         assert_eq!(Command::parse(" show "), Some(Command::Show));
         assert_eq!(Command::parse("hide"), Some(Command::Hide));
+        assert_eq!(Command::parse("osk"), Some(Command::Osk));
         assert_eq!(Command::parse("reveal"), None);
         assert_eq!(Command::Hide.as_word(), "hide");
     }
