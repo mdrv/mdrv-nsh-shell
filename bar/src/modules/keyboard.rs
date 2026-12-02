@@ -14,9 +14,10 @@ const KEYBOARD: &str = "\u{f11c}";
 /// The strip's keyboard button: it shows the keyboard, or hides it when it
 /// is shown (then it is the selected one, as a workspace is). Without a
 /// keyboard to show (no compositor that types for it) there is no button.
-pub(crate) fn toggle(osk: Osk) -> AnyElement {
+pub(crate) fn toggle(osk: Osk, vertical: bool) -> AnyElement {
     let (pressed, named) = (osk.clone(), osk.clone());
     bar_button()
+        .vertical(vertical)
         .accessibility_label(move || {
             Some(SharedString::from(if named.shown().get_untracked() {
                 "Hide the keyboard"

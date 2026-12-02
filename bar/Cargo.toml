@@ -6,15 +6,18 @@ publish = false
 
 [dependencies]
 chrono = { workspace = true, features = ["clock"] }
+clap = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
 nsh-core = { workspace = true }
 nsh-base = { workspace = true }
+nsh-bundler = { workspace = true }
 nsh-hyprland = { path = "../crates/nsh-hyprland" }
 nsh-mpris = { path = "../crates/nsh-mpris" }
 nsh-osk = { path = "../crates/nsh-osk" }
 nsh-tray = { path = "../crates/nsh-tray" }
 nsh-upower = { path = "../crates/nsh-upower" }
+rquickjs = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { workspace = true }

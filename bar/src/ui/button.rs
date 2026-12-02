@@ -13,6 +13,10 @@ pub(crate) struct BarButtonProps {
     /// No presses, dimmed.
     #[prop(default)]
     pub(crate) disabled: Prop<bool>,
+    /// In a strip along a vertical edge: the control fills the strip's
+    /// width and is a target tall instead.
+    #[prop(default)]
+    pub(crate) vertical: Prop<bool>,
     /// What it is to screen readers, when its content is not enough.
     pub(crate) accessibility_label: Prop<Option<SharedString>>,
     /// Its content.
@@ -33,14 +37,17 @@ pub(crate) enum BarButtonEvent {
 #[component]
 pub(crate) fn BarButton(props: BarButtonProps, cx: Scope<BarButtonEvent>) -> impl IntoElement {
     let scale = animated_value(1.0);
-    nsh_base::button()
+    let button = nsh_base::button()
         .disabled(props.disabled)
         .selected(props.selected)
         .accessibility_label(props.accessibility_label)
-        .role(Some(AccessibilityRole::Tab))
-        .h_full()
-        .min_w(px(theme::TARGET))
-        .px(px(10.0))
+        .role(Some(AccessibilityRole::Tab));
+    let button = if props.vertical.get() {
+        button.w_full().h(px(theme::TARGET))
+    } else {
+        button.h_full().min_w(px(theme::TARGET)).px(px(10.0))
+    };
+    button
         .rounded(px(theme::RADIUS))
         .flex_row()
         .items_center()

@@ -22,11 +22,16 @@ rust-version = "1.97"
 # lives somewhere else.
 nsh-core = { path = "../nsh/crates/nsh-core" }
 nsh-base = { path = "../nsh/crates/nsh-base" }
+nsh-bundler = { path = "../nsh/crates/nsh-bundler", default-features = false }
 nsh-engine = { path = "../nsh/crates/nsh-engine" }
 nsh-macros = { path = "../nsh/crates/nsh-macros" }
 nsh-platform-linux = { path = "../nsh/crates/nsh-platform-linux" }
 nsh-testing = { path = "../nsh/crates/nsh-testing" }
+# The QuickJS the fork's engine runs on (`nsh-js`'s own binding), for the
+# bar's configuration file; the same crate, so one engine is linked.
+rquickjs = { package = "quickjs-jit", version = "=0.14.2", default-features = false, features = ["std"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+clap = { version = "4.6", features = ["derive"] }
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

@@ -10,15 +10,23 @@ use nsh_core::{
 };
 use nsh_osk::{Action, Key, Kind, Layout, Osk, Output, Page};
 
+use crate::shell::Side;
 use crate::ui::{key_button, theme};
 
 /// The keyboard's window on `display`'s screen, over the strip's layer,
 /// taking room (`exclusiveZone: auto`) so the windows above it move up. It
-/// sits the strip's height above the bottom edge while the strip is shown,
-/// and on the edge while the strip is hidden. It opens with the screen's
+/// sits the strip's height above the bottom edge while the strip is shown
+/// there (`bar`), and on the edge otherwise. It opens with the screen's
 /// width and the keyboard's height: a layer window opened late keeps the
-/// size it opens with.
-pub(crate) fn window(osk: Osk, display: &Display, index: usize, strip: Signal<bool>) -> AnyElement {
+/// size it opens with. Its surface is `opacity` see-through.
+pub(crate) fn window(
+    osk: Osk,
+    display: &Display,
+    index: usize,
+    strip: Signal<bool>,
+    bar: Signal<Side>,
+    opacity: Signal<f32>,
+) -> AnyElement {
     let (opened, laid) = (osk.clone(), osk.clone());
     let width = display.bounds.size.width.0;
     let height = height(osk.layout());
@@ -27,9 +35,9 @@ pub(crate) fn window(osk: Osk, display: &Display, index: usize, strip: Signal<bo
         .kind(WindowKind::Panel)
         .display(display.id)
         .default_size(size(px(width), px(height)))
-        .attributes(move || layer(strip.get()))
+        .attributes(move || layer(strip.get(), bar.get()))
         .open(move || opened.shown().get())
-        .content(move || surface(laid.clone()))
+        .content(move || surface(laid.clone(), opacity))
         .into_element()
 }
 
@@ -47,22 +55,29 @@ pub(crate) fn height(layout: &Layout) -> f32 {
 /// auto`, which the compositor makes the keyboard's height plus the gap
 /// under it), no keyboard of its own, at the strip's level (the top layer:
 /// over the windows, where the compositor honors the room a surface takes).
-fn layer(strip_shown: bool) -> WindowAttributes {
+/// The strip lies on the bottom edge (`bar`) or it does not: the keyboard
+/// keeps room under itself for it only there.
+fn layer(strip_shown: bool, bar: Side) -> WindowAttributes {
     let mut attributes = crate::shell::layer(WindowAnchor::FullBottom);
     attributes.screen_margin = Some(Some(size(
         px(0.0),
-        px(if strip_shown { theme::HEIGHT } else { 0.0 }),
+        px(if strip_shown && bar == Side::Bottom {
+            theme::HEIGHT
+        } else {
+            0.0
+        }),
     )));
     attributes.exclusive_zone = Some(WindowExclusiveZone::Auto);
     attributes
 }
 
-/// The keys of the page the keyboard shows, in rows that fill the width.
-pub(crate) fn surface(osk: Osk) -> impl IntoElement {
+/// The keys of the page the keyboard shows, in rows that fill the width,
+/// on a surface `opacity` see-through.
+pub(crate) fn surface(osk: Osk, opacity: Signal<f32>) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
-        .bg(theme::colors::SURFACE)
+        .bg(move || theme::surface(opacity.get()))
         .p(px(theme::osk::GAP))
         .gap(px(theme::osk::GAP))
         .select_none()
@@ -185,14 +200,15 @@ mod tests {
         let _ = HEARD.set(Arc::clone(&heard));
         let osk = over(Box::new(wire));
         let keys = osk.clone();
+        let opacity = signal(1.0_f32);
         view()
             .flex_col()
-            .child(keyboard::toggle(osk))
+            .child(keyboard::toggle(osk, false))
             .child(dynamic(move || {
                 let osk = keys.clone();
                 osk.shown()
                     .get()
-                    .then(|| surface(osk))
+                    .then(|| surface(osk, opacity))
                     .map(|keys| keys.into_element())
                     .unwrap_or_else(|| view().into_element()) as AnyElement
             }))

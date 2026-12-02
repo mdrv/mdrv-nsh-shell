@@ -34,11 +34,17 @@ pub(crate) fn ellipsis(
         .into_element()
 }
 
-/// A hairline between groups.
-pub(crate) fn separator() -> AnyElement {
+/// A hairline between groups: upright in the strip, flat in a strip along
+/// a vertical edge (`vertical`).
+pub(crate) fn separator(vertical: bool) -> AnyElement {
+    let (width, height) = if vertical {
+        (theme::HEIGHT - 16.0, theme::SEPARATOR)
+    } else {
+        (theme::SEPARATOR, theme::HEIGHT - 16.0)
+    };
     view()
-        .w(px(theme::SEPARATOR))
-        .h(px(theme::HEIGHT - 16.0))
+        .w(px(width))
+        .h(px(height))
         .bg(theme::colors::SEPARATOR)
         .into_element()
 }

@@ -30,14 +30,24 @@ const fn tone(hex: u32, alpha: f32) -> AdaptiveColor {
     }
 }
 
+/// The strip: slate, `alpha` see-through (the configuration's `opacity.bar`).
+pub(crate) const fn bar(alpha: f32) -> AdaptiveColor {
+    tone(0x2b303c, alpha)
+}
+
+/// A surface of the bar's dark: opaque for the host window behind the
+/// strip's windows and the menus, or `alpha` see-through for the
+/// keyboard (the configuration's `opacity.keyboard`).
+pub(crate) const fn surface(alpha: f32) -> AdaptiveColor {
+    tone(0x1a1c20, alpha)
+}
+
 /// The roles of the palette.
 pub(crate) mod colors {
-    use super::{AdaptiveColor, tone};
+    use super::{AdaptiveColor, surface, tone};
 
-    /// The strip: slate, a little see-through.
-    pub(crate) const BAR: AdaptiveColor = tone(0x2b303c, 0.72);
     /// The host window behind the strip's windows.
-    pub(crate) const SURFACE: AdaptiveColor = tone(0x1a1c20, 1.0);
+    pub(crate) const SURFACE: AdaptiveColor = surface(1.0);
     /// Text in the strip.
     pub(crate) const TEXT: AdaptiveColor = tone(0xffffff, 1.0);
     /// Text that is information, not the current thing.

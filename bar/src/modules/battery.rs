@@ -19,8 +19,9 @@ const FULL: &str = "\u{f240}";
 const BOLT: &str = "\u{f0e7}";
 
 /// The battery, in the strip: nothing until UPower has a battery to
-/// show (a desktop has none).
-pub(crate) fn battery(upower: Upower) -> AnyElement {
+/// show (a desktop has none). Along a vertical edge it is the glyph alone,
+/// as the numbers have no room.
+pub(crate) fn battery(upower: Upower, vertical: bool) -> AnyElement {
     let battery = upower.battery();
     dynamic(move || {
         let device = battery.get()?;
@@ -37,30 +38,32 @@ pub(crate) fn battery(upower: Upower) -> AnyElement {
         } else {
             theme::colors::TEXT
         };
-        let content = format!(
-            "{}% {icon}{left}",
-            device.percent.round() as u32,
-            icon = icon(device.percent, charging),
-            left = device
-                .time_left()
-                .filter(|_| !charging)
-                .map(|left| format!(" {}", hours(left)))
-                .unwrap_or_default(),
-        );
+        let icon = icon(device.percent, charging);
+        let content = if vertical {
+            icon.to_owned()
+        } else {
+            format!(
+                "{}% {icon}{left}",
+                device.percent.round() as u32,
+                left = device
+                    .time_left()
+                    .filter(|_| !charging)
+                    .map(|left| format!(" {}", hours(left)))
+                    .unwrap_or_default(),
+            )
+        };
         let label = format!(
             "Battery {percent} percent{charging}",
             percent = device.percent.round() as u32,
             charging = if charging { ", charging" } else { "" },
         );
-        Some(
-            view()
-                .flex()
-                .items_center()
-                .h_full()
-                .px(px(theme::TARGET / 2.0))
-                .label(label)
-                .child(ui::text::label(content, color)),
-        )
+        let cell = view().flex().items_center();
+        let cell = if vertical {
+            cell.w_full().h(px(theme::TARGET))
+        } else {
+            cell.h_full().px(px(theme::TARGET / 2.0))
+        };
+        Some(cell.label(label).child(ui::text::label(content, color)))
     })
 }
 
@@ -103,7 +106,7 @@ mod tests {
     #[component]
     fn Probe() -> impl IntoElement {
         let upower = Upower::to(ADDRESS.get().unwrap()).unwrap();
-        view().h(px(theme::HEIGHT)).child(battery(upower))
+        view().h(px(theme::HEIGHT)).child(battery(upower, false))
     }
 
     #[test]

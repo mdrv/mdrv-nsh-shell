@@ -18,40 +18,56 @@ use nsh_upower::Upower;
 
 use tray::{Menus, Open};
 
-use super::ui;
+use super::{shell::Side, ui};
 
-/// The strip's left end: the workspaces of the bar's monitor, as the
-/// compositor reports them (nothing off Hyprland, or on a screen the
-/// compositor does not name), then the active player's track.
+/// The strip's left end (its top, along a vertical edge): the workspaces
+/// of the bar's monitor, as the compositor reports them (nothing off
+/// Hyprland, or on a screen the compositor does not name), then the active
+/// player's track — which has no room along a vertical edge.
 pub(crate) fn left(
     hypr: Option<Hyprland>,
     monitor: Option<SharedString>,
     mpris: Option<Mpris>,
+    vertical: bool,
 ) -> AnyElement {
-    let mut row = view().flex_row().items_center().h_full();
+    let mut group = if vertical {
+        view().flex_col().items_center().w_full()
+    } else {
+        view().flex_row().items_center().h_full()
+    };
     if let (Some(hypr), Some(monitor)) = (&hypr, &monitor) {
-        row = row.child(workspaces::workspaces(hypr.clone(), monitor.clone()));
+        group = group.child(workspaces::workspaces(
+            hypr.clone(),
+            monitor.clone(),
+            vertical,
+        ));
     }
-    if let Some(mpris) = mpris {
-        row = row.child(ui::text::separator()).child(media::media(mpris));
+    if let Some(mpris) = mpris.filter(|_| !vertical) {
+        group = group
+            .child(ui::text::separator(false))
+            .child(media::media(mpris));
     }
-    row.into_element()
+    group.into_element()
 }
 
-/// The active window's title, centered on the screen.
-pub(crate) fn center(hypr: Option<Hyprland>) -> AnyElement {
-    active_window::center(hypr)
+/// The active window's title, centered on the screen: along a horizontal
+/// edge only, as the title has no room along a vertical one.
+pub(crate) fn center(hypr: Option<Hyprland>, vertical: bool) -> Option<AnyElement> {
+    (!vertical).then(|| active_window::center(hypr))
 }
 
-/// The strip's right end: the tray's items, the battery, the clock, the
-/// keyboard, and the way to hide the strip.
+/// The strip's right end (its bottom, along a vertical edge): the tray's
+/// items, the battery, the clock, the keyboard, and the way to hide the
+/// strip.
 pub(crate) fn right(
     hide: impl Fn() + 'static,
     upower: Option<Upower>,
     tray: Option<TrayPart>,
     osk: Option<Osk>,
+    vertical: bool,
+    side: Side,
 ) -> AnyElement {
-    clock::right(hide, upower, tray, osk)
+    clock::right(hide, upower, tray, osk, vertical, side)
 }
 
 /// The tray's items of one screen, and the menus they open.
@@ -67,14 +83,16 @@ pub(crate) struct TrayPart {
     pub width: f32,
 }
 
-/// The menu window of screen `index` (see [`tray::menu_window`]).
+/// The menu window of screen `index` (see [`tray::menu_window`]), its
+/// panel beside the strip on `side`.
 pub(crate) fn menu_window(
     tray: Tray,
     menus: Menus,
     display: &nsh_core::desktop::Display,
     index: usize,
+    side: Signal<Side>,
 ) -> AnyElement {
-    tray::menu_window(tray, menus, display, index)
+    tray::menu_window(tray, menus, display, index, side)
 }
 
 /// Opens the menu of the tray's first item that has one, on the first

@@ -1,7 +1,9 @@
-//! The bar's command socket: `mdrv-bar toggle` (or `show` / `hide` / `menu` / `osk`) writes
+//! The bar's command socket: `mdrv-bar toggle` (or `show` / `hide` / `menu`
+//! / `osk` / `top` / `bottom` / `left` / `right` / `flip` / `reload`) writes
 //! one word to it, as `qs ipc call bar toggle` did for the QuickShell bar,
-//! so a compositor key binding can hide and show the strip. The engine
-//! thread awaits [`Commands`] (crate-private); a thread of its own reads the socket.
+//! so a compositor key binding can drive the strip. The engine thread awaits
+//! [`Commands`] (crate-private); a thread of its own reads the socket, and
+//! the configuration's watcher hands what it reads through the same queue.
 
 use std::{
     collections::VecDeque,
@@ -14,19 +16,34 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-/// A command read from the socket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use crate::config::{self, Config};
+
+/// A command read from the socket: the word it carries, and the command
+/// line's subcommand of the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::Subcommand)]
 pub enum Command {
-    /// Show it when hidden, hide it when shown.
+    /// Show the strip when hidden, hide it when shown.
     Toggle,
-    /// Show it.
+    /// Show the strip.
     Show,
-    /// Hide it.
+    /// Hide the strip.
     Hide,
     /// Open the menu of the tray's first item that has one, or close it.
     Menu,
     /// Show the on-screen keyboard, or hide it.
     Osk,
+    /// Move the strip to the top edge.
+    Top,
+    /// Move the strip to the bottom edge.
+    Bottom,
+    /// Move the strip to the left edge.
+    Left,
+    /// Move the strip to the right edge.
+    Right,
+    /// Move the strip to the edge across from the one it lies on.
+    Flip,
+    /// Read the configuration file again and apply it.
+    Reload,
 }
 
 impl Command {
@@ -38,19 +55,49 @@ impl Command {
             Self::Osk => "osk",
             Self::Show => "show",
             Self::Hide => "hide",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Flip => "flip",
+            Self::Reload => "reload",
         }
     }
 
     /// The command of `word`, when it is one.
     pub fn parse(word: &str) -> Option<Self> {
-        match word.trim() {
-            "toggle" => Some(Self::Toggle),
-            "menu" => Some(Self::Menu),
-            "osk" => Some(Self::Osk),
-            "show" => Some(Self::Show),
-            "hide" => Some(Self::Hide),
-            _ => None,
-        }
+        let word = word.trim();
+        [
+            Self::Toggle,
+            Self::Menu,
+            Self::Osk,
+            Self::Show,
+            Self::Hide,
+            Self::Top,
+            Self::Bottom,
+            Self::Left,
+            Self::Right,
+            Self::Flip,
+            Self::Reload,
+        ]
+        .into_iter()
+        .find(|command| command.as_word() == word)
+    }
+}
+
+/// What the engine thread is handed: a command from the socket, or the
+/// configuration as a reload read it.
+#[derive(Debug)]
+pub(crate) enum Item {
+    /// A word from the socket.
+    Word(Command),
+    /// The settings a reload of the file found, or why it found none.
+    Config(Result<Arc<Config>, Arc<config::Error>>),
+}
+
+impl From<Command> for Item {
+    fn from(command: Command) -> Self {
+        Self::Word(command)
     }
 }
 
@@ -67,16 +114,17 @@ pub fn send(path: &Path, command: Command) -> std::io::Result<()> {
     stream.write_all(command.as_word().as_bytes())
 }
 
-/// What the reading thread hands the engine: the words it read, and the
+/// What the reading thread hands the engine: the items it read, and the
 /// engine's waker. The lock only ever covers a push and a take.
 #[derive(Default)]
 struct Queue {
-    commands: VecDeque<Command>,
+    items: VecDeque<Item>,
     waker: Option<Waker>,
 }
 
-/// The reading end: a handle to await commands on the engine thread.
-#[derive(Clone)]
+/// The reading end: a handle to await items on the engine thread, and for
+/// the threads that read the configuration to hand their result in.
+#[derive(Clone, Default)]
 pub(crate) struct Commands {
     queue: Arc<Mutex<Queue>>,
 }
@@ -107,25 +155,35 @@ impl Commands {
                     let Some(command) = read_command(stream) else {
                         continue;
                     };
-                    let waker = {
-                        let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
-                        queue.commands.push_back(command);
-                        queue.waker.take()
-                    };
-                    if let Some(waker) = waker {
-                        waker.wake();
-                    }
+                    deliver(&queue, Item::Word(command));
                 }
                 std::fs::remove_file(path).ok();
             })?;
         Ok(commands)
     }
 
-    /// The next command, once one arrives.
-    pub(crate) fn next(&self) -> impl Future<Output = Command> + '_ {
+    /// The next item, once one arrives.
+    pub(crate) fn next(&self) -> impl Future<Output = Item> + '_ {
         Next {
             queue: self.queue.clone(),
         }
+    }
+
+    /// Hands `item` to the engine thread from another thread.
+    pub(crate) fn deliver(&self, item: Item) {
+        deliver(&self.queue, item);
+    }
+}
+
+/// Pushes `item` and wakes the engine when it is waiting.
+fn deliver(queue: &Arc<Mutex<Queue>>, item: Item) {
+    let waker = {
+        let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+        queue.items.push_back(item);
+        queue.waker.take()
+    };
+    if let Some(waker) = waker {
+        waker.wake();
     }
 }
 
@@ -142,12 +200,12 @@ struct Next {
 }
 
 impl Future for Next {
-    type Output = Command;
+    type Output = Item;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Command> {
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Item> {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        match queue.commands.pop_front() {
-            Some(command) => Poll::Ready(command),
+        match queue.items.pop_front() {
+            Some(item) => Poll::Ready(item),
             None => {
                 queue.waker = Some(cx.waker().clone());
                 Poll::Pending
@@ -162,10 +220,16 @@ mod tests {
 
     #[test]
     fn a_word_is_a_command() {
+        for word in [
+            "toggle", "show", "hide", "menu", "osk", "top", "bottom", "left", "right", "flip",
+            "reload",
+        ] {
+            assert_eq!(Command::parse(word), Command::parse(word.trim()),);
+            assert!(Command::parse(word).is_some());
+            assert_eq!(Command::parse(word).unwrap().as_word(), word);
+        }
         assert_eq!(Command::parse("toggle\n"), Some(Command::Toggle));
         assert_eq!(Command::parse(" show "), Some(Command::Show));
-        assert_eq!(Command::parse("hide"), Some(Command::Hide));
-        assert_eq!(Command::parse("osk"), Some(Command::Osk));
         assert_eq!(Command::parse("reveal"), None);
         assert_eq!(Command::Hide.as_word(), "hide");
     }

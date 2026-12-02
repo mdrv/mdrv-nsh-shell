@@ -1,20 +1,62 @@
-//! Runs the bar on the machine's native backend (`cargo run`), or with a
-//! command (`toggle`, `show`, `hide`, `menu`, `osk`) sends it to the bar
-//! already running.
+//! The bar's binary: with no arguments it is the bar; with one it sends a
+//! command to the bar that is already running (`mdrv-bar toggle`, `osk`,
+//! `top`, `flip`, `reload`, …), as `qs ipc call bar toggle` did for the
+//! QuickShell bar, so a compositor key binding can drive it.
 
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+use clap::Parser;
 
-#[cfg(target_os = "linux")]
+use mdrv_bar::ipc::{self, Command};
+
+/// The bar: a strip along an edge of every screen, and the on-screen
+/// keyboard. Run with a command below to drive the bar that is already
+/// running.
+#[derive(Debug, Parser)]
+#[command(name = "mdrv-bar", version, about, arg_required_else_help = true)]
+struct Cli {
+    /// What to ask of the running bar.
+    #[command(subcommand)]
+    command: Command,
+}
+
 fn main() -> std::process::ExitCode {
-    let mut words = std::env::args().skip(1);
-    match (words.next(), words.next()) {
-        (None, _) => run(),
-        (Some(word), None) => send(&word),
-        (Some(_), Some(_)) => usage(),
+    match Cli::try_parse() {
+        // No arguments at all: be the bar (`arg_required_else_help` turns
+        // that into the help error, which is the daemon's cue).
+        Err(error)
+            if error.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand =>
+        {
+            run()
+        }
+        // A command for the running bar; clap has validated the word and
+        // answers `--help` and a wrong word itself.
+        Ok(cli) => send(cli.command),
+        Err(error) => error.exit(),
     }
 }
 
-#[cfg(target_os = "linux")]
+/// Sends `command` to the bar's socket; a bar that is not running is the
+/// error, and the exit code is 2.
+fn send(command: Command) -> std::process::ExitCode {
+    let Some(path) = ipc::socket_path() else {
+        fail("there is no runtime directory, so no bar's socket to reach");
+    };
+    if let Err(e) = ipc::send(&path, command) {
+        fail(&format!(
+            "{}: {e}; no bar is running (`mdrv-bar` with no command starts one)",
+            path.display()
+        ));
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+/// Says `message` to the user and leaves.
+fn fail(message: &str) -> ! {
+    env_logger::init();
+    log::error!("{message}");
+    std::process::exit(2)
+}
+
+/// Runs the bar: its services, its windows, and its socket.
 fn run() -> std::process::ExitCode {
     use std::process::Termination;
 
@@ -22,8 +64,8 @@ fn run() -> std::process::ExitCode {
     nsh_platform_linux::run_app(
         nsh_platform_linux::AppSource::Rust(nsh_platform_linux::Root::of::<mdrv_bar::Bar>()),
         nsh_platform_linux::AppOptions {
-            app_id: "dev.mdrv.bar".to_owned(),
-            title: "Bar".to_owned(),
+            app_id: "dev.mdrv.bar".into(),
+            title: "Bar".into(),
             size: (480, 320),
             ..Default::default()
         },
@@ -31,30 +73,25 @@ fn run() -> std::process::ExitCode {
     .report()
 }
 
-#[cfg(target_os = "linux")]
-fn send(word: &str) -> std::process::ExitCode {
-    let Some(command) = mdrv_bar::ipc::Command::parse(word) else {
-        return usage();
-    };
-    let Some(path) = mdrv_bar::ipc::socket_path() else {
-        return std::process::ExitCode::FAILURE;
-    };
-    match mdrv_bar::ipc::send(&path, command) {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("mdrv-bar: no bar answers on {}: {e}", path.display());
-            std::process::ExitCode::FAILURE
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn the_cli_has_the_socket_words() {
+        for word in [
+            "toggle", "show", "hide", "menu", "osk", "top", "bottom", "left", "right", "flip",
+            "reload",
+        ] {
+            let cli = Cli::try_parse_from(["mdrv-bar", word]).unwrap();
+            assert_eq!(cli.command.as_word(), word);
         }
+        assert!(Cli::try_parse_from(["mdrv-bar", "reveal"]).is_err());
     }
-}
 
-#[cfg(target_os = "linux")]
-fn usage() -> std::process::ExitCode {
-    eprintln!("usage: mdrv-bar [toggle | show | hide | menu | osk]");
-    std::process::ExitCode::from(2)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn main() -> std::process::ExitCode {
-    std::process::ExitCode::SUCCESS
+    #[test]
+    fn the_cli_is_documented() {
+        Cli::command().debug_assert();
+    }
 }

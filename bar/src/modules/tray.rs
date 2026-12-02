@@ -5,7 +5,10 @@ use nsh_core::desktop::{Display, WindowAnchor, WindowAttributes, WindowKind, Win
 use nsh_core::prelude::*;
 use nsh_tray::{Entry, IconSource, Toggle, Tray, TrayItem};
 
-use crate::ui::{self, bar_button, theme};
+use crate::{
+    shell::Side,
+    ui::{self, bar_button, theme},
+};
 
 /// An icon in the strip, in points.
 const ICON: f32 = 20.0;
@@ -39,38 +42,47 @@ pub(crate) type Menus = Signal<Option<Open>>;
 /// The items in the strip. A tap activates an item (an item that only is
 /// a menu opens it), a long press or a right click opens its menu.
 /// `width` is the screen's width in points, to keep the panel on it.
-pub(crate) fn tray(tray: Tray, menus: Menus, display: usize, width: f32) -> AnyElement {
+pub(crate) fn tray(
+    tray: Tray,
+    menus: Menus,
+    display: usize,
+    width: f32,
+    vertical: bool,
+) -> AnyElement {
     let items = tray.items();
-    view()
-        .flex_row()
-        .items_center()
-        .h_full()
+    let strip = if vertical {
+        view().flex_col().items_center().w_full()
+    } else {
+        view().flex_row().items_center().h_full()
+    };
+    strip
         .child(dynamic(move || {
             let items: Vec<_> = items
                 .get()
                 .into_iter()
-                .map(|item| item_button(&tray, item, menus, display, width))
+                .map(|item| item_button(&tray, item, menus, display, width, vertical))
                 .collect();
-            (!items.is_empty()).then(|| {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .h_full()
-                    .gap(px(2.0))
-                    .children(items)
-            })
+            let group = if vertical {
+                view().flex_col().items_center().w_full()
+            } else {
+                view().flex_row().items_center().h_full()
+            };
+            (!items.is_empty()).then(|| group.gap(px(2.0)).children(items))
         }))
         .into_element()
 }
 
 /// One item: its icon, and the presses it answers. A press on it notes
 /// where it landed, for the menu's panel and the item's own activation.
+/// Along a vertical edge the item fills the strip's width and is a target
+/// tall instead.
 fn item_button(
     tray: &Tray,
     item: TrayItem,
     menus: Menus,
     display: usize,
     width: f32,
+    vertical: bool,
 ) -> AnyElement {
     let label = item.title.clone().unwrap_or_else(|| item.id.clone());
     let shown = icon(&item);
@@ -79,9 +91,13 @@ fn item_button(
     let (context_tray, context_item) = (tray.clone(), item.clone());
     let (long_tray, long_item) = (tray.clone(), item.clone());
     let (press_tray, press_item) = (tray.clone(), item.clone());
-    view()
-        .h_full()
-        .on_press_down(move |press: &PressEvent| noted.set(press.page_position.x.0))
+    let cell = view();
+    let cell = if vertical {
+        cell.w_full().h(px(theme::TARGET))
+    } else {
+        cell.h_full()
+    };
+    cell.on_press_down(move |press: &PressEvent| noted.set(press.page_position.x.0))
         .on_context_menu(move |menu: &ContextMenuEvent| {
             open_menu(
                 &context_tray,
@@ -185,8 +201,18 @@ fn icon(item: &TrayItem) -> AnyElement {
 /// The menu window of screen `index`: the whole screen, clear except the
 /// panel, so a press anywhere else closes the menu. It is a layer of the
 /// overlay level, over the strip. It opens with the screen's size: a
-/// layer window opened late keeps the size it first commits with.
-pub(crate) fn menu_window(tray: Tray, menus: Menus, display: &Display, index: usize) -> AnyElement {
+/// layer window opened late keeps the size it first commits with. The
+/// panel sits a strip's height from the edge the strip lies on (`side`):
+/// above a strip at the bottom, under one at the top; along a vertical
+/// edge it stays at the bottom, where there is room, at the strip's end
+/// of the screen.
+pub(crate) fn menu_window(
+    tray: Tray,
+    menus: Menus,
+    display: &Display,
+    index: usize,
+    side: Signal<Side>,
+) -> AnyElement {
     let width = display.bounds.size.width.0;
     let height = display.bounds.size.height.0;
     let (opened, placed) = (menus, menus);
@@ -199,6 +225,7 @@ pub(crate) fn menu_window(tray: Tray, menus: Menus, display: &Display, index: us
         .attributes(menu_layer())
         .open(move || opened.get().is_some_and(|open| open.display == index))
         .content(move || {
+            let items_tray = items_tray.clone();
             let scrim_menus = menus;
             view()
                 .w_full()
@@ -209,13 +236,15 @@ pub(crate) fn menu_window(tray: Tray, menus: Menus, display: &Display, index: us
                         .h_full()
                         .on_press(move || scrim_menus.set(None)),
                 )
-                .child(
-                    view()
-                        .absolute()
-                        .bottom(px(theme::HEIGHT))
-                        .left(move || px(placed.get().map(|open| open.x).unwrap_or(0.0)))
-                        .child(panel(&items_tray, menus)),
-                )
+                .child(dynamic(move || {
+                    let x = placed.get().map(|open| open.x).unwrap_or(0.0);
+                    let panel = view().absolute().child(panel(&items_tray, menus));
+                    Some(match side.get() {
+                        Side::Top => panel.top(px(theme::HEIGHT)).left(px(x)),
+                        Side::Right => panel.bottom(px(theme::HEIGHT)).right(px(theme::HEIGHT)),
+                        _ => panel.bottom(px(theme::HEIGHT)).left(px(x)),
+                    })
+                }))
         })
         .into_element()
 }
@@ -346,7 +375,7 @@ mod tests {
         let opener = menus;
         view()
             .flex_col()
-            .child(tray(row_tray, menus, 0, 1000.0))
+            .child(tray(row_tray, menus, 0, 1000.0, false))
             .child(panel(&panel_tray, menus))
             .child(view().child(text("Show")).on_press(move || {
                 let item = open_tray.items().get().into_iter().next().expect("an item");

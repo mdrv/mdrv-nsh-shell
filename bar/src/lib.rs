@@ -13,6 +13,7 @@ fn native(registry: &mut Registry) {
 
 use nsh_core::prelude::*;
 
+pub mod config;
 pub mod ipc;
 mod modules;
 mod osk;

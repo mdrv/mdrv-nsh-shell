@@ -8,47 +8,70 @@ use nsh_osk::Osk;
 use nsh_upower::Upower;
 
 use super::ui::{self, bar_button, theme};
-use super::{TrayPart, battery, keyboard, tray};
+use super::{Side, TrayPart, battery, keyboard, tray};
 
-/// The right end of the strip: the battery (when there is one to show),
-/// a hairline, the clock, the keyboard (when there is one), the hide button.
+/// The right end of the strip (its bottom along a vertical edge): the
+/// battery (when there is one to show), a hairline, the clock, the keyboard
+/// (when there is one), the hide button, which points off `side`'s edge.
+/// Along a vertical edge the groups stack, the hairlines lie flat, the
+/// battery is its glyph and the clock its hours over its minutes.
 pub(crate) fn right(
     hide: impl Fn() + 'static,
     upower: Option<Upower>,
     tray: Option<TrayPart>,
     osk: Option<Osk>,
+    vertical: bool,
+    side: Side,
 ) -> AnyElement {
     let now = signal(clock());
     set_interval(Duration::from_secs(1), move || now.set(clock()));
-    let mut row = view().flex_row().items_center().h_full();
+    let mut group = if vertical {
+        view().flex_col().items_center().w_full()
+    } else {
+        view().flex_row().items_center().h_full()
+    };
     if let Some(part) = tray {
-        row = row.child(ui::text::separator()).child(tray::tray(
+        group = group.child(ui::text::separator(vertical)).child(tray::tray(
             part.tray,
             part.menus,
             part.display,
             part.width,
+            vertical,
         ));
     }
     if let Some(upower) = upower {
-        row = row
-            .child(ui::text::separator())
-            .child(battery::battery(upower));
+        group = group
+            .child(ui::text::separator(vertical))
+            .child(battery::battery(upower, vertical));
     }
-    row.child(ui::text::separator())
-        .child(
-            text(now)
-                .text_size(px(theme::TEXT))
-                .number_of_lines(1)
-                .tabular_nums()
-                .text_color(theme::colors::TEXT)
-                .px(px(10.0)),
-        )
-        .children(osk.map(keyboard::toggle))
+    let time = if vertical {
+        let hours = move || now.get().chars().take(2).collect::<String>();
+        let minutes = move || now.get().chars().skip(3).take(2).collect::<String>();
+        view()
+            .flex_col()
+            .items_center()
+            .child(ui::text::label(hours, theme::colors::TEXT))
+            .child(ui::text::label(minutes, theme::colors::TEXT))
+            .into_element()
+    } else {
+        text(now)
+            .text_size(px(theme::TEXT))
+            .number_of_lines(1)
+            .tabular_nums()
+            .text_color(theme::colors::TEXT)
+            .px(px(10.0))
+            .into_element()
+    };
+    group
+        .child(ui::text::separator(vertical))
+        .child(time)
+        .children(osk.map(|osk| keyboard::toggle(osk, vertical)))
         .child(
             bar_button()
+                .vertical(vertical)
                 .accessibility_label("Hide the bar")
                 .on_press(hide)
-                .child(ui::text::label("▾", theme::colors::MUTED)),
+                .child(ui::text::label(side.hide_glyph(), theme::colors::MUTED)),
         )
         .into_element()
 }

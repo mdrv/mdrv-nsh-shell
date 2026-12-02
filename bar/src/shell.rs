@@ -1,15 +1,20 @@
-//! The bar's windows: a strip along the bottom edge of every screen, the
-//! sliver that brings a hidden strip back, and the on-screen keyboard
-//! ([`osk`]) above the strip. The strip keeps no room for itself
-//! (`exclusiveZone: none`), as the QuickShell bar did: windows go under it
-//! and the compositor's gaps keep them clear of it. The keyboard does keep
-//! room, so the windows move up for it.
+//! The bar's windows: a strip along one edge of every screen (the bottom
+//! one unless the settings name another, see [`crate::config`]), the sliver
+//! that brings a hidden strip back on that edge, and the on-screen keyboard
+//! ([`osk`]) above the strip. The strip keeps no room for itself and does
+//! not move for the keyboard's room either (`exclusiveZone: ignore`, the
+//! fork's `-1`): it stays on the edge, the windows the keyboard pushes go
+//! under it, and the compositor's gaps keep them clear of it. The keyboard
+//! does keep room, so the windows move up for it.
 //!
 //! `mdrv-bar toggle` hides and shows the strip from a compositor key
 //! binding (the command socket), `super+b` does the same where the
 //! desktop's global shortcuts take it ([`TOGGLE`]), and the strip's last
 //! button hides it. `mdrv-bar osk` and the strip's keyboard button show
-//! the keyboard and hide it.
+//! the keyboard and hide it. `mdrv-bar top` / `bottom` / `left` / `right`
+//! move the strip to an edge at once, `mdrv-bar flip` to the edge across
+//! from the one it lies on, and `mdrv-bar reload` reads the settings file
+//! again — as its watcher does when the file changes.
 
 use nsh_core::{
     desktop::{
@@ -24,8 +29,11 @@ use nsh_mpris::Mpris;
 use nsh_osk::Osk;
 use nsh_upower::Upower;
 
+use std::sync::Arc;
+
 use crate::{
-    ipc::{self, Command},
+    config,
+    ipc::{self, Command, Item},
     modules, osk,
     ui::{self, theme},
 };
@@ -57,23 +65,125 @@ impl std::fmt::Debug for Services {
     }
 }
 
+/// The edge of the screen the strip lies on: the bottom edge unless the
+/// settings say otherwise, moved by `mdrv-bar top` and its kin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Side {
+    /// The top edge: the strip under the screen's top, the sliver at it.
+    Top,
+    /// The bottom edge: the strip over the screen's bottom, the sliver at
+    /// it, and the keyboard above the strip.
+    Bottom,
+    /// The left edge, end to end.
+    Left,
+    /// The right edge, end to end.
+    Right,
+}
+
+impl Side {
+    /// Every edge, as the settings' `position` and the commands name them.
+    const ALL: [Self; 4] = [Self::Top, Self::Bottom, Self::Left, Self::Right];
+
+    /// The edge `word` names, when it names one.
+    pub(crate) fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|side| side.name() == word.trim())
+    }
+
+    /// The edge's name, as the settings and the commands spell it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    /// Whether the strip stands along a vertical edge, a column of its
+    /// controls: they have the strip's height for their width there.
+    pub(crate) fn vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+
+    /// The edge, end to end, as a layer window's anchor.
+    pub(crate) fn anchor(self) -> WindowAnchor {
+        match self {
+            Self::Top => WindowAnchor::FullTop,
+            Self::Bottom => WindowAnchor::FullBottom,
+            Self::Left => WindowAnchor::FullLeft,
+            Self::Right => WindowAnchor::FullRight,
+        }
+    }
+
+    /// The strip's place while it is away: a strip's length out past the
+    /// edge it lies on (up and left are the negative ways), no way along
+    /// the edge. The strip arrives from there and leaves toward it.
+    pub(crate) fn away(self) -> (f32, f32) {
+        match self {
+            Self::Top => (0.0, -theme::HEIGHT),
+            Self::Bottom => (0.0, theme::HEIGHT),
+            Self::Left => (-theme::HEIGHT, 0.0),
+            Self::Right => (theme::HEIGHT, 0.0),
+        }
+    }
+
+    /// The edge across from this one, along the same axis: `mdrv-bar
+    /// flip` moves the strip there.
+    pub(crate) fn flip(self) -> Self {
+        match self {
+            Self::Top => Self::Bottom,
+            Self::Bottom => Self::Top,
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+
+    /// The command that moves the strip to this edge.
+    #[cfg(test)]
+    pub(crate) fn command(self) -> Command {
+        match self {
+            Self::Top => Command::Top,
+            Self::Bottom => Command::Bottom,
+            Self::Left => Command::Left,
+            Self::Right => Command::Right,
+        }
+    }
+
+    /// The way the strip's hide button points: off the edge, where the
+    /// strip goes.
+    pub(crate) fn hide_glyph(self) -> &'static str {
+        match self {
+            Self::Top => "▴",
+            Self::Bottom => "▾",
+            Self::Left => "◂",
+            Self::Right => "▸",
+        }
+    }
+}
+
 /// The keystroke that shows or hides the strip where the desktop's global
 /// shortcuts take it.
 pub(crate) const TOGGLE: &str = "super+b";
 
-/// The sliver's height: a finger's edge at the bottom of the screen.
+/// The sliver's thickness: a finger's edge at the strip's edge of the
+/// screen.
 const REVEAL: f32 = 8.0;
 
-/// The bottom edge, end to end.
-const BOTTOM: WindowAnchor = WindowAnchor::FullBottom;
+/// How still the settings file has to lie before its watcher reads it:
+/// an editor writes it in pieces.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Layer attributes for a window along `anchor` with no margin, no room
-/// kept for it, no keyboard, and the content's colored views shaping it.
+/// Layer attributes for a window along `anchor`: no margin, no room kept
+/// for it — and no moving for another window's room either, so a strip
+/// stays on its edge while the keyboard above it takes its room — no
+/// keyboard, and the content's colored views shaping it.
 pub(crate) fn layer(anchor: WindowAnchor) -> WindowAttributes {
     let mut attributes = WindowAttributes::default();
     attributes.screen_anchor = Some(Some(anchor));
     attributes.screen_margin = Some(Some(size(px(0.0), px(0.0))));
-    attributes.exclusive_zone = Some(WindowExclusiveZone::None);
+    attributes.exclusive_zone = Some(WindowExclusiveZone::Ignore);
     attributes.layer_keyboard = Some(WindowLayerKeyboard::None);
     attributes.transparent = Some(true);
     attributes
@@ -159,6 +269,12 @@ pub fn Bar() -> impl IntoElement {
     };
     let command_tray = tray.clone();
     let command_osk = services.osk.clone();
+    // The settings: the file's at first (the defaults when there is no
+    // file or it does not read), the file's again on a reload.
+    let (config, config_path) = config::load();
+    let side = signal(config.side);
+    let bar_opacity = signal(config.bar);
+    let keyboard_opacity = signal(config.keyboard);
     // What the user wants, and whether the strip's window is up: the
     // strip slides out before its window goes.
     let shown = signal(true);
@@ -177,6 +293,9 @@ pub fn Bar() -> impl IntoElement {
         }
     });
 
+    // The queue the socket's words and the file's reloads arrive on. The
+    // socket is the only way into a running bar; without one the watcher
+    // and `reload` still have the queue.
     let commands = ipc::socket_path().and_then(|path| match ipc::Commands::listen(&path) {
         Ok(commands) => Some(commands),
         Err(e) => {
@@ -187,10 +306,25 @@ pub fn Bar() -> impl IntoElement {
             None
         }
     });
-    if let Some(commands) = commands {
-        spawn(async move {
-            loop {
-                match commands.next().await {
+    let commands = commands.unwrap_or_default();
+    let (watched, reloaded) = (commands.clone(), commands.clone());
+    if config.watch {
+        if let Some(path) = config_path {
+            let watched_path = path.clone();
+            config::watch(path, SETTLE, move |found| {
+                let message = match &found {
+                    Ok(config) => config.describe(),
+                    Err(error) => format!("{error}; the bar keeps its settings"),
+                };
+                log::info!("{} changed: {message}", watched_path.display());
+                watched.deliver(Item::Config(found.map(Arc::new).map_err(Arc::new)));
+            });
+        }
+    }
+    spawn(async move {
+        loop {
+            match commands.next().await {
+                Item::Word(command) => match command {
                     Command::Toggle => shown.set(!shown.get_untracked()),
                     Command::Show => shown.set(true),
                     Command::Hide => shown.set(false),
@@ -204,16 +338,33 @@ pub fn Bar() -> impl IntoElement {
                             keyboard.toggle();
                         }
                     }
-                }
+                    Command::Top => side.set(Side::Top),
+                    Command::Bottom => side.set(Side::Bottom),
+                    Command::Left => side.set(Side::Left),
+                    Command::Right => side.set(Side::Right),
+                    Command::Flip => side.set(side.get_untracked().flip()),
+                    Command::Reload => config::reload(reloaded.clone()),
+                },
+                Item::Config(found) => match found {
+                    Ok(config) => {
+                        side.set(config.side);
+                        bar_opacity.set(config.bar);
+                        keyboard_opacity.set(config.keyboard);
+                        log::info!("the bar's settings: {}", config.describe());
+                    }
+                    Err(error) => log::error!("{error}; the bar keeps its settings"),
+                },
             }
-        });
-    }
+        }
+    });
 
     let displays = desktop_el::displays();
     // One strip per screen, built again when the screens or their
-    // monitors change (a screen plugged in or out): each names its
-    // monitor. Only the monitors' names and focus are read here, so a
-    // workspace's move does not build the windows again.
+    // monitors change (a screen plugged in or out) or the strip's edge
+    // does: each names its monitor. Only the monitors' names and focus are
+    // read here, so a workspace's move does not build the windows again.
+    // The edge is read (not tracked) only so a change rebuilds the
+    // strip's window; its attributes and its content react on their own.
     let monitors = services.hypr.clone().map(|hypr| {
         computed(move || {
             hypr.monitors()
@@ -227,6 +378,7 @@ pub fn Bar() -> impl IntoElement {
         })
     });
     let bars = dynamic(move || {
+        let _rebuild = side.get();
         let monitors = monitors
             .as_ref()
             .map(|monitors| monitors.get())
@@ -244,13 +396,19 @@ pub fn Bar() -> impl IntoElement {
                 });
                 let menu = tray
                     .clone()
-                    .map(|tray| modules::menu_window(tray, menus, display, index));
-                let keyboard = services
-                    .osk
-                    .clone()
-                    .map(|keyboard| osk::window(keyboard, display, index, shown));
+                    .map(|tray| modules::menu_window(tray, menus, display, index, side));
+                let keyboard = services.osk.clone().map(|keyboard| {
+                    osk::window(keyboard, display, index, shown, side, keyboard_opacity)
+                });
                 let mut windows = vec![bar_window(
-                    display, monitor, &services, tray_part, shown, mounted,
+                    display,
+                    monitor,
+                    &services,
+                    tray_part,
+                    shown,
+                    mounted,
+                    side,
+                    bar_opacity,
                 )];
                 windows.extend(menu);
                 windows.extend(keyboard);
@@ -273,35 +431,42 @@ pub fn Bar() -> impl IntoElement {
             theme::colors::MUTED,
         ))
         .child(bars)
-        .child(reveal(shown))
+        .child(reveal(shown, side))
 }
 
-/// The 8 pt sliver at the screen's bottom edge, a press target when the
-/// strip is away. It stays open the whole session: a window opened long
-/// after the app started never maps over layer shell (it keeps committing
-/// without a buffer, and the compositor never configures it into view),
-/// so only the strip's own window opens and closes. It maps before the
-/// strip and sits under it: on Hyprland the later-mapped surface of a
-/// layer is the upper one, so while the strip is up the strip owns these
-/// presses.
-fn reveal(shown: Signal<bool>) -> impl IntoElement {
+/// The sliver at the strip's edge of the screen (8 pt thick, end to end),
+/// a press target when the strip is away. It stays open the whole session:
+/// a window opened long after the app started never maps over layer shell
+/// (it keeps committing without a buffer, and the compositor never
+/// configures it into view), so only the strip's own window opens and
+/// closes. It maps before the strip and sits under it: on Hyprland the
+/// later-mapped surface of a layer is the upper one, so while the strip is
+/// up the strip owns these presses. It follows the strip's edge.
+fn reveal(shown: Signal<bool>, side: Signal<Side>) -> impl IntoElement {
+    let (placed, sized) = (side, side);
     window_el()
         .id("reveal")
         .kind(WindowKind::Panel)
-        .attributes(layer(BOTTOM))
+        .attributes(move || layer(placed.get().anchor()))
         .open(true)
         .content(move || {
-            view().w_full().h(px(REVEAL)).on_press(move || {
+            let sliver = view().on_press(move || {
                 if shown.get() {
                     return;
                 }
                 shown.set(true)
-            })
+            });
+            if sized.get().vertical() {
+                sliver.w(px(REVEAL)).h_full()
+            } else {
+                sliver.w_full().h(px(REVEAL))
+            }
         })
 }
 
 /// The strip's window on `display`'s screen, where `monitor` is the
-/// compositor's name for that screen when it has one.
+/// compositor's name for that screen when it has one; along `side`'s
+/// edge, its background `opacity` see-through.
 fn bar_window(
     display: &Display,
     monitor: Option<&MonitorBrief>,
@@ -309,6 +474,8 @@ fn bar_window(
     tray: Option<modules::TrayPart>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
+    side: Signal<Side>,
+    opacity: Signal<f32>,
 ) -> AnyElement {
     let monitor = monitor.map(|monitor| monitor.name.clone());
     let services = services.clone();
@@ -316,11 +483,12 @@ fn bar_window(
         .clone()
         .map(|name| format!("bar-{name}"))
         .unwrap_or_else(|| "bar".to_owned());
+    let placed = side;
     window_el()
         .id(id)
         .kind(WindowKind::Panel)
         .display(display.id)
-        .attributes(layer(BOTTOM))
+        .attributes(move || layer(placed.get().anchor()))
         .open(move || mounted.get())
         .content(move || {
             strip(
@@ -329,12 +497,15 @@ fn bar_window(
                 tray.clone(),
                 shown,
                 mounted,
+                side,
+                opacity,
             )
         })
         .into_element()
 }
 
-/// The strip on its monitor: it arrives from below the screen's edge and
+/// The strip on its monitor: a row along a horizontal edge, a column
+/// along a vertical one. It arrives from past the screen's edge and
 /// leaves toward it.
 fn strip(
     monitor: Option<SharedString>,
@@ -342,48 +513,71 @@ fn strip(
     tray: Option<modules::TrayPart>,
     shown: Signal<bool>,
     mounted: Signal<bool>,
+    side: Signal<Side>,
+    opacity: Signal<f32>,
 ) -> impl IntoElement {
-    let y = animated_value(theme::HEIGHT);
+    // The strip's way out past its edge, one way per edge: the window
+    // opens with the strip there, and it slides in.
+    let (away_x, away_y) = side.get_untracked().away();
+    let x = animated_value(away_x);
+    let y = animated_value(away_y);
     effect(move || {
+        let (away_x, away_y) = side.get().away();
         if shown.get() {
+            slide(&x, 0.0, theme::motion::SLIDE);
             slide(&y, 0.0, theme::motion::SLIDE);
         } else {
-            let y = y;
-            let mounted = mounted;
+            let (x, y, mounted) = (x, y, mounted);
             spawn(async move {
-                if y.timing(
-                    theme::HEIGHT,
-                    theme::motion::SLIDE.duration_ms,
-                    Easing::EaseIn,
-                )
-                .await
-                {
+                // One of the two is the way out; the other is nothing.
+                let (gone_x, gone_y) = (
+                    x.timing(away_x, theme::motion::SLIDE.duration_ms, Easing::EaseIn),
+                    y.timing(away_y, theme::motion::SLIDE.duration_ms, Easing::EaseIn),
+                );
+                let (x_done, y_done) = (gone_x.await, gone_y.await);
+                if x_done && y_done {
                     mounted.set(false);
                 }
             });
         }
     });
-    view()
+    let vertical = side.get_untracked().vertical();
+    let painted = opacity;
+    let strip = view()
         .relative()
-        .w_full()
-        .h(px(theme::HEIGHT))
-        .flex_row()
-        .items_center()
-        .bg(theme::colors::BAR)
         .select_none()
-        .bind_translate_y(&y)
+        .bg(move || theme::bar(painted.get()))
+        .bind_translate_x(&x)
+        .bind_translate_y(&y);
+    let strip = if vertical {
+        strip
+            .w(px(theme::HEIGHT))
+            .h_full()
+            .flex_col()
+            .items_center()
+    } else {
+        strip
+            .w_full()
+            .h(px(theme::HEIGHT))
+            .flex_row()
+            .items_center()
+    };
+    strip
         .child(modules::left(
             services.hypr.clone(),
             monitor,
             services.mpris.clone(),
+            vertical,
         ))
-        .child(modules::center(services.hypr.clone()))
+        .children(modules::center(services.hypr.clone(), vertical))
         .child(view().flex_1())
         .child(modules::right(
             move || shown.set(false),
             services.upower.clone(),
             tray,
             services.osk.clone(),
+            vertical,
+            side.get_untracked(),
         ))
 }
 
@@ -407,22 +601,33 @@ mod tests {
 
     static PATH: OnceLock<PathBuf> = OnceLock::new();
 
-    /// The strip's state as text, driven as the bar drives it.
+    /// The strip's state as text, driven as the bar drives it: the words
+    /// and the settings the engine thread is handed.
     #[component]
     fn Probe() -> impl IntoElement {
         let shown = signal(true);
+        let side = signal(Side::Bottom);
         let commands = ipc::Commands::listen(PATH.get().unwrap()).unwrap();
         spawn(async move {
             loop {
                 match commands.next().await {
-                    Command::Toggle => shown.set(!shown.get_untracked()),
-                    Command::Show => shown.set(true),
-                    Command::Hide => shown.set(false),
-                    Command::Menu | Command::Osk => {}
+                    Item::Word(Command::Toggle) => shown.set(!shown.get_untracked()),
+                    Item::Word(Command::Show) => shown.set(true),
+                    Item::Word(Command::Hide) => shown.set(false),
+                    Item::Word(Command::Top) => side.set(Side::Top),
+                    Item::Word(Command::Bottom) => side.set(Side::Bottom),
+                    Item::Word(Command::Left) => side.set(Side::Left),
+                    Item::Word(Command::Right) => side.set(Side::Right),
+                    Item::Word(Command::Flip) => side.set(side.get_untracked().flip()),
+                    Item::Config(Ok(config)) => side.set(config.side),
+                    _ => {}
                 }
             }
         });
-        view().child(text(move || if shown.get() { "shown" } else { "hidden" }))
+        view().child(text(move || {
+            let state = if shown.get() { "shown" } else { "hidden" };
+            format!("{state} {}", side.get().name())
+        }))
     }
 
     #[test]
@@ -434,14 +639,39 @@ mod tests {
         >()))
         .unwrap();
         app.first_render().unwrap();
-        assert!(app.shows("shown"));
+        assert!(app.shows("shown bottom"));
 
         ipc::send(PATH.get().unwrap(), Command::Hide).unwrap();
-        app.wait_for_within("hidden", Duration::from_secs(5))
+        app.wait_for_within("hidden bottom", Duration::from_secs(5))
             .unwrap();
         ipc::send(PATH.get().unwrap(), Command::Toggle).unwrap();
-        app.wait_for_within("shown", Duration::from_secs(5))
+        app.wait_for_within("shown bottom", Duration::from_secs(5))
             .unwrap();
+        ipc::send(PATH.get().unwrap(), Command::Top).unwrap();
+        app.wait_for_within("shown top", Duration::from_secs(5))
+            .unwrap();
+        ipc::send(PATH.get().unwrap(), Command::Flip).unwrap();
+        app.wait_for_within("shown bottom", Duration::from_secs(5))
+            .unwrap();
+        ipc::send(PATH.get().unwrap(), Command::Left).unwrap();
+        app.wait_for_within("shown left", Duration::from_secs(5))
+            .unwrap();
+    }
+
+    #[test]
+    fn every_edge_moves_the_strip_its_own_way() {
+        assert_eq!(Side::parse(" top "), Some(Side::Top));
+        assert_eq!(Side::parse("middle"), None);
+        for side in Side::ALL {
+            assert_eq!(side.flip().flip(), side);
+            assert_eq!(side.command().as_word(), side.name());
+            let (x, y) = side.away();
+            assert_eq!(side.vertical(), x != 0.0);
+            assert_eq!(side.vertical(), y == 0.0);
+            assert!([x, y].contains(&0.0));
+        }
+        assert!(!Side::Bottom.vertical());
+        assert_eq!(Side::Left.flip(), Side::Right);
     }
 
     #[test]
