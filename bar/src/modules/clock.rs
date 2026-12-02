@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use chrono::Datelike;
 use nsh_core::{
-    desktop::{Display, WindowKind, WindowPointerEvents},
+    desktop::{Display, WindowKind},
     element::{AnyElement, SharedString, spawn, timer},
     prelude::*,
 };
@@ -161,7 +161,7 @@ pub(crate) fn right(
     // calendar. The listeners sit on the text itself: a bare view around
     // it has no size of its own, and a view the pick misses hears none of
     // the mouse.
-    let (entered, left, picked) = (showing, showing, showing);
+    let (entered, picked) = (showing, showing);
     let entered = move |_: &nsh_core::element::MouseEvent| {
         entered.set(Some((on_screen, Popup::Date)));
     };

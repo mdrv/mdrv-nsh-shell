@@ -1,10 +1,10 @@
-//! The emoji picker: a layer window over the strip whose grid of the
-//! emoji types what it is picked for, and the strip's button for it.
+//! The emoji picker: a layer window over the strip with a tab per group
+//! of the emoji and that group's grid; a pick types what it chose.
 
-use nsh_base::{EmojiPickerEvent, EmojiSkinTone, emoji_picker};
+use nsh_base::{EmojiEntry, EmojiGroupId, EmojiPickerEvent, EmojiSkinTone, emoji_picker};
 use nsh_core::{
     desktop::{Display, WindowKind},
-    element::{AnyElement, SharedString, desktop::window as window_el, dynamic},
+    element::{AnyElement, SharedString, desktop::window as window_el},
     prelude::*,
 };
 use nsh_osk::Osk;
@@ -18,13 +18,35 @@ use crate::config::Locale;
 /// How far the panel keeps from the screen's end.
 const INSET: f32 = 80.0;
 
-/// The panel: wide enough for nine emoji to a row, tall enough for the
-/// search and a few groups of them.
-const WIDTH: f32 = 660.0;
-const HEIGHT: f32 = 480.0;
+/// A cell: one emoji, big enough to tell from its neighbours.
+const CELL: f32 = 48.0;
+
+/// Cells to a row; the panel is as wide as they are.
+const COLUMNS: u32 = 10;
+
+/// The panel's size: the cells' width with its padding, and the tabs, a
+/// rule and nine rows of cells.
+const PADDING: f32 = 12.0;
+const WIDTH: f32 = COLUMNS as f32 * CELL + 2.0 * PADDING;
+const HEIGHT: f32 = 2.0 * PADDING + 40.0 + 1.0 + 9.0 * CELL;
 
 /// The emoji button's glyph, in the Nerd Font.
 const EMOJI: &str = "\u{f118}";
+
+/// The tabs: the groups in the data's order, each with an emoji of its
+/// own to show it by, and the recent emoji first.
+const TABS: [(EmojiGroupId, &str); 10] = [
+    (EmojiGroupId::Recent, "\u{23F3}"),
+    (EmojiGroupId::SmileysEmotion, "\u{1F600}"),
+    (EmojiGroupId::PeopleBody, "\u{1F44B}"),
+    (EmojiGroupId::AnimalsNature, "\u{1F43B}"),
+    (EmojiGroupId::FoodDrink, "\u{1F354}"),
+    (EmojiGroupId::Activities, "\u{26BD}"),
+    (EmojiGroupId::TravelPlaces, "\u{1F697}"),
+    (EmojiGroupId::Objects, "\u{1F4A1}"),
+    (EmojiGroupId::Symbols, "\u{2764}\u{FE0F}"),
+    (EmojiGroupId::Flags, "\u{1F6A9}"),
+];
 
 /// The strip's emoji button: a press opens the picker over this screen,
 /// another closes it.
@@ -46,8 +68,9 @@ pub(crate) fn toggle(shown: Signal<Option<usize>>, vertical: bool, on_screen: us
 }
 
 /// The picker's layer window: the shape the tray's menu proved, opened
-/// only while shown. A pick types the emoji through the keyboard's wire,
-/// whatever window holds the focus.
+/// only while shown. A pick types the emoji through the keyboard's wire
+/// into the window that holds the focus, which stays the app's: the
+/// window never takes the keyboard, so there is no search to type into.
 pub(crate) fn picker_window(
     shown: Signal<Option<usize>>,
     osk: Osk,
@@ -72,7 +95,7 @@ pub(crate) fn picker_window(
 }
 
 /// What the window shows: a scrim that closes it, and the card with the
-/// picker beside the strip's edge.
+/// tabs and the picker beside the strip's edge.
 fn panel(
     shown: Signal<Option<usize>>,
     osk: Osk,
@@ -81,46 +104,72 @@ fn panel(
     recent: Signal<Vec<SharedString>>,
 ) -> impl IntoElement {
     let close = shown;
+    let mut card = view()
+        .absolute()
+        .w(px(WIDTH))
+        .h(px(HEIGHT))
+        .flex_col()
+        .p(px(PADDING))
+        .rounded(px(theme::RADIUS))
+        .bg(theme::colors::SURFACE)
+        .border_1()
+        .border_color(theme::colors::BORDER)
+        .shadow_lg()
+        .child(picker(osk, locale, recent));
+    card = match side {
+        Side::Top => card.top(px(theme::HEIGHT)).right(px(INSET)),
+        Side::Left => card.left(px(theme::HEIGHT)).bottom(px(INSET)),
+        Side::Right => card.right(px(theme::HEIGHT)).bottom(px(INSET)),
+        Side::Bottom => card.bottom(px(theme::HEIGHT)).right(px(INSET)),
+    };
     view()
         .w_full()
         .h_full()
         .child(view().w_full().h_full().on_press(move || close.set(None)))
-        .child(dynamic(move || {
-            let mut card = view()
-                .absolute()
-                .w(px(WIDTH))
-                .h(px(HEIGHT))
-                .flex_col()
-                .p(px(theme::GAP))
-                .rounded(px(theme::RADIUS))
-                .bg(theme::colors::SURFACE)
-                .border_1()
-                .border_color(theme::colors::BORDER)
-                .shadow_lg();
-            card = match side {
-                Side::Top => card.top(px(theme::HEIGHT)).right(px(INSET)),
-                Side::Left => card.left(px(theme::HEIGHT)).bottom(px(INSET)),
-                Side::Right => card.right(px(theme::HEIGHT)).bottom(px(INSET)),
-                Side::Bottom => card.bottom(px(theme::HEIGHT)).right(px(INSET)),
-            };
-            card.child(picker(osk.clone(), locale, recent))
-                .into_element()
-        }))
+        .child(card)
 }
 
-/// The picker itself: the app's recent emoji lead, a pick types the emoji
-/// and keeps its plain form as a recent one, Escape closes.
+/// The picker itself, one group at a time under its tab: the emoji of
+/// the tab's group fill the rows, a pick types the emoji and keeps its
+/// plain form as a recent one. The recents are the picker's own prop, so
+/// a pick updates the list in place and the grid keeps its place.
 fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl IntoElement {
-    let (wire, recents, cancel) = (osk, recent, recent);
+    let group: Signal<EmojiGroupId> = signal(EmojiGroupId::SmileysEmotion);
+    let (wire, recents) = (osk, recent);
+    let names = tab_names(locale);
+    let tabs = view()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(40.0))
+        .pb(px(6.0))
+        .children(
+            TABS.iter()
+                .zip(names)
+                .map(|((id, icon), name)| tab(*id, icon, name, group)),
+        );
     emoji_picker()
-        .recent(recent.get())
+        .recent(move || recents.get())
         .skin_tone(EmojiSkinTone::None)
-        .columns(9)
-        .placeholder(SharedString::from(if matches!(locale, Locale::Id) {
-            "Cari emoji…"
+        .columns(COLUMNS)
+        .searchable(false)
+        .groups(move || Some(vec![group.get()]))
+        .item_class("size-12")
+        .render_item(|entry: &EmojiEntry| {
+            view()
+                .w_full()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(text(entry.emoji.clone()).text_size(px(30.0)))
+        })
+        .empty(text(if matches!(locale, Locale::Id) {
+            "Emoji yang Anda pilih muncul di sini."
         } else {
-            "Search emoji…"
+            "The emoji you pick show up here."
         }))
+        .header(tabs)
         .on_select(move |event: &EmojiPickerEvent| {
             if let EmojiPickerEvent::Select(emoji, base, _tone, _label) = event {
                 wire.type_text(emoji);
@@ -131,8 +180,67 @@ fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl I
                 });
             }
         })
-        .on_cancel(move || cancel.set(Vec::new()))
-        .item_class("size-9")
+        .on_cancel(move || recent.set(Vec::new()))
         .w_full()
         .flex_1()
+}
+
+/// The tabs' names, by locale, in the tabs' order.
+fn tab_names(locale: Locale) -> [&'static str; 10] {
+    match locale {
+        Locale::Id => [
+            "Terkini",
+            "Senyum",
+            "Orang",
+            "Hewan",
+            "Makanan",
+            "Aktivitas",
+            "Tempat",
+            "Benda",
+            "Simbol",
+            "Bendera",
+        ],
+        Locale::En => [
+            "Recent",
+            "Smileys",
+            "People",
+            "Animals",
+            "Food",
+            "Activities",
+            "Places",
+            "Objects",
+            "Symbols",
+            "Flags",
+        ],
+    }
+}
+
+/// One tab: the group's emoji, lit while its group shows, a press
+/// shows that group.
+fn tab(
+    id: EmojiGroupId,
+    icon: &'static str,
+    name: &'static str,
+    chosen: Signal<EmojiGroupId>,
+) -> AnyElement {
+    let pressed = chosen;
+    view()
+        .w(px(CELL - 4.0))
+        .h(px(34.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::RADIUS))
+        .bg(move || {
+            if chosen.get() == id {
+                theme::colors::ACTIVE
+            } else {
+                theme::bar(0.0)
+            }
+        })
+        .hover(|style| style.bg(theme::colors::HOVER))
+        .label(name)
+        .on_press(move || pressed.set(id))
+        .child(text(SharedString::from(icon)).text_size(px(20.0)))
+        .into_element()
 }

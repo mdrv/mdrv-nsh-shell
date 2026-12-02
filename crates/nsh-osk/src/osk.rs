@@ -252,7 +252,10 @@ impl Osk {
             .filter(|character| !self.inner.keymap.borrow().has(&Output::Char(*character)))
             .collect();
         if !missing.is_empty() {
-            match self.inner.keymap.borrow().extended(&missing) {
+            // The borrow ends before the match: a match keeps its
+            // scrutinee's borrow to its end, and the arm borrows again.
+            let grown = self.inner.keymap.borrow().extended(&missing);
+            match grown {
                 Ok(keymap) => {
                     let keymap = Arc::new(keymap);
                     *self.inner.keymap.borrow_mut() = Arc::clone(&keymap);
@@ -406,13 +409,15 @@ mod tests {
         let _ = HEARD.set(Arc::clone(&heard));
         let osk = Rc::new(over(Box::new(wire)));
         let (shown, page, mods) = (osk.shown(), osk.page(), osk.mods());
-        let keys: [Rc<Osk>; 5] = std::array::from_fn(|_| Rc::clone(&osk));
-        let [show, hide, a, shift_key, symbols] = keys;
+        let keys: [Rc<Osk>; 6] = std::array::from_fn(|_| Rc::clone(&osk));
+        let [show, hide, a, shift_key, symbols, typing] = keys;
+        let typed = signal(0);
         view()
             .flex_col()
             .child(text(move || {
                 format!("{}|{}|{}", shown.get(), page.get(), mods.get())
             }))
+            .child(text(move || format!("typed {}", typed.get())))
             .child(view().child(text("Show")).on_press(move || show.show()))
             .child(view().child(text("Hide")).on_press(move || hide.hide()))
             .child(
@@ -430,6 +435,10 @@ mod tests {
                     .child(text("123"))
                     .on_press(move || symbols.press(Output::Action(Action::Symbols))),
             )
+            .child(view().child(text("Type")).on_press(move || {
+                typing.type_text("\u{1F600}");
+                typed.set(typed.get_untracked() + 1);
+            }))
     }
 
     #[test]
@@ -501,5 +510,36 @@ mod tests {
         app.wait_for_within("true|123|0", WAIT).unwrap();
         app.press("Hide").unwrap();
         app.wait_for_within("false|abc|0", WAIT).unwrap();
+
+        // A character the layout lacks grows the keymap first: the new
+        // text reaches the wire before the key of it, and only once.
+        let before = heard().len();
+        app.press("Type").unwrap();
+        app.wait_for_within("typed 1", WAIT).unwrap();
+        let grown = &heard()[before..];
+        let Event::Keymap(keymap) = &grown[0] else {
+            panic!("the keymap comes first, not {:?}", grown[0]);
+        };
+        assert!(
+            keymap.has(&Output::Char('\u{1F600}')),
+            "the grown keymap has the emoji"
+        );
+        let (
+            Event::Key { code, down: true },
+            Event::Key {
+                code: again,
+                down: false,
+            },
+        ) = (&grown[1], &grown[2])
+        else {
+            panic!("a key down and up follow, not {:?}", grown);
+        };
+        assert_eq!(code, again);
+        let before = heard().len();
+        app.press("Type").unwrap();
+        app.wait_for_within("typed 2", WAIT).unwrap();
+        let again = &heard()[before..];
+        assert_eq!(again.len(), 2, "the second emoji adds no keymap: {again:?}");
+        assert!(matches!(again[0], Event::Key { code: first, down: true } if first == *code));
     }
 }

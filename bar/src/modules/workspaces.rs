@@ -11,8 +11,8 @@ use nsh_core::{
 };
 use nsh_hyprland::{Client, Hyprland, Workspace};
 
+use super::Side;
 use super::ui::{self, bar_button, theme};
-use super::{Side, tray};
 
 /// Which screen's workspace the pointer is over, or nothing: the
 /// signal behind the workspace's card.
@@ -241,9 +241,7 @@ pub(crate) fn popup_window(
                                 .map(|client| chip(hypr.clone(), client))
                                 .collect::<Vec<_>>()
                         });
-                        let card = view()
-                            .absolute()
-                            .child(card(rows, hypr, id, placed_side.get()));
+                        let card = view().absolute().child(card(rows, id, placed_side.get()));
                         Some(match placed_side.get() {
                             Side::Top => card.top(px(theme::HEIGHT)).left(px(INSET)),
                             Side::Left => card.left(px(theme::HEIGHT)).top(px(INSET)),
@@ -322,7 +320,6 @@ fn client_icon(client: &Client) -> nsh_core::element::AnyElement {
 /// none.
 fn card(
     rows: Vec<nsh_core::element::AnyElement>,
-    hypr: Hyprland,
     id: i64,
     _side: Side,
 ) -> nsh_core::element::AnyElement {
