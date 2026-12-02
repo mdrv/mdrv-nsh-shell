@@ -19,7 +19,7 @@ mod follow;
 pub use self::changed::{Changed, properties_changed};
 pub use self::connect::{Bus, connect, connect_blocking};
 pub use self::error::Error;
-pub use self::follow::{Deliver, Listen, follow};
+pub use self::follow::{Listen, follow};
 
 /// The reading of property values.
 pub mod decode {

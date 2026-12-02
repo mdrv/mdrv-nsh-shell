@@ -4,8 +4,6 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::rc::Rc;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use nsh_service::{Backoff, Sender};
@@ -59,36 +57,3 @@ pub fn follow<Update: Send + Clone + 'static>(
 /// How long to wait before asking the bus again, first and at most.
 const BACKOFF_START: Duration = Duration::from_millis(200);
 const BACKOFF_MAX: Duration = Duration::from_secs(2);
-
-/// The engine thread's side: takes what the listener learned, as
-/// `apply` says, until the listener ends. Dropping it stops the
-/// listener.
-pub struct Deliver<Update> {
-    /// What the listener sends.
-    pub receiver: nsh_service::Receiver<Update>,
-    /// What to do with it, on the engine thread.
-    pub apply: Rc<dyn Fn(Update)>,
-    /// The listener's, to stop it.
-    pub stop: nsh_service::Stop,
-}
-
-impl<Update> Future for Deliver<Update> {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let this = self.get_mut();
-        loop {
-            match this.receiver.poll_next(cx) {
-                Poll::Ready(Some(update)) => (this.apply)(update),
-                Poll::Ready(None) => return Poll::Ready(()),
-                Poll::Pending => return Poll::Pending,
-            }
-        }
-    }
-}
-
-impl<Update> Drop for Deliver<Update> {
-    fn drop(&mut self) {
-        self.stop.stop();
-    }
-}

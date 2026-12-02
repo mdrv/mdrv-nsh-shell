@@ -6,13 +6,16 @@
 //! there can be set from the thread either. The two meet in a
 //! [`channel`]: the thread [`Sender::send`]s updates from anywhere, the
 //! engine's task [`Receiver::next`]s them and wakes only then. A
-//! [`Stop`] flag lets the engine end the thread without joining it.
+//! [`Stop`] flag lets the engine end the thread without joining it. A
+//! service's engine-side task is a [`Deliver`]: it applies each update
+//! as it comes, and stops the thread when it is dropped.
 
 #![forbid(unsafe_code)]
 
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
@@ -223,6 +226,39 @@ impl Backoff {
     /// A connection held: wait the first amount again next time.
     pub fn reset(&mut self) {
         self.current = self.first;
+    }
+}
+
+/// The engine thread's side: takes what the listener learned, as
+/// `apply` says, until the listener ends. Dropping it stops the
+/// listener.
+pub struct Deliver<Update> {
+    /// What the listener sends.
+    pub receiver: Receiver<Update>,
+    /// What to do with it, on the engine thread.
+    pub apply: Rc<dyn Fn(Update)>,
+    /// The listener's, to stop it.
+    pub stop: Stop,
+}
+
+impl<Update> Future for Deliver<Update> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this = self.get_mut();
+        loop {
+            match this.receiver.poll_next(cx) {
+                Poll::Ready(Some(update)) => (this.apply)(update),
+                Poll::Ready(None) => return Poll::Ready(()),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+}
+
+impl<Update> Drop for Deliver<Update> {
+    fn drop(&mut self) {
+        self.stop.stop();
     }
 }
 

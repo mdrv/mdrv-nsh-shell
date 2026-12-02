@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use nsh_dbus::Deliver;
+use nsh_service::Deliver;
 
 use crate::Error;
 use crate::bus::{self, Update};

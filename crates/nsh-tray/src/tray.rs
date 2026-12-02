@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use nsh_core::prelude::*;
-use nsh_dbus::Deliver;
+use nsh_service::Deliver;
 use nsh_service::{Backoff, Sender, Stop, channel};
 use system_tray::client::{ActivateRequest, Client, Event};
 use system_tray::item::StatusNotifierItem;
