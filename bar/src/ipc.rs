@@ -32,6 +32,8 @@ pub enum Command {
     Menu,
     /// Show the on-screen keyboard, or hide it.
     Osk,
+    /// Show the emoji picker of the first screen, or hide it.
+    Emoji,
     /// Move the strip to the top edge.
     Top,
     /// Move the strip to the bottom edge.
@@ -53,6 +55,7 @@ impl Command {
             Self::Toggle => "toggle",
             Self::Menu => "menu",
             Self::Osk => "osk",
+            Self::Emoji => "emoji",
             Self::Show => "show",
             Self::Hide => "hide",
             Self::Top => "top",
@@ -71,6 +74,7 @@ impl Command {
             Self::Toggle,
             Self::Menu,
             Self::Osk,
+            Self::Emoji,
             Self::Show,
             Self::Hide,
             Self::Top,

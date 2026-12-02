@@ -15,7 +15,7 @@ use nsh_osk::Osk;
 use nsh_upower::Upower;
 
 use super::ui::{self, bar_button, theme};
-use super::{Side, TrayPart, battery, keyboard, system, tray};
+use super::{Side, TrayPart, battery, emoji, keyboard, system, tray};
 use crate::config::Locale;
 
 /// How far the popup sits from the screen's end, over the clock.
@@ -128,6 +128,7 @@ pub(crate) fn right(
     side: Side,
     on_screen: usize,
     showing: Showing,
+    emoji: Signal<Option<usize>>,
 ) -> AnyElement {
     let now = signal(clock());
     set_interval(Duration::from_secs(1), move || now.set(clock()));
@@ -209,6 +210,7 @@ pub(crate) fn right(
         .child(ui::text::separator(vertical))
         .child(time)
         .children(osk.map(|osk| keyboard::toggle(osk, vertical)))
+        .child(emoji::toggle(emoji, vertical, on_screen))
         .child(
             bar_button()
                 .vertical(vertical)

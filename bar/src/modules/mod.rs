@@ -4,6 +4,7 @@
 mod active_window;
 mod battery;
 mod clock;
+mod emoji;
 pub(crate) mod keyboard;
 mod media;
 mod system;
@@ -77,8 +78,11 @@ pub(crate) fn right(
     side: Side,
     on_screen: usize,
     showing: clock::Showing,
+    emoji: Signal<Option<usize>>,
 ) -> AnyElement {
-    clock::right(hide, upower, tray, osk, vertical, side, on_screen, showing)
+    clock::right(
+        hide, upower, tray, osk, vertical, side, on_screen, showing, emoji,
+    )
 }
 
 /// The tray's items of one screen, and the menus they open.
@@ -132,6 +136,22 @@ pub(crate) fn workspaces_popup_window(
 ) -> AnyElement {
     let hypr = hypr.expect("the workspace's card needs the compositor");
     workspaces::popup_window(showing, hypr, display, index, side)
+}
+
+/// The emoji picker's window over `display`: the app's button opens it,
+/// the strip's edge and the locale shape it, a pick types through the
+/// keyboard's wire.
+pub(crate) fn emoji_picker_window(
+    shown: Signal<Option<usize>>,
+    osk: Option<Osk>,
+    display: &nsh_core::desktop::Display,
+    index: usize,
+    side: Signal<Side>,
+    locale: Signal<crate::config::Locale>,
+    recent: Signal<Vec<SharedString>>,
+) -> AnyElement {
+    let osk = osk.expect("the emoji picker needs the keyboard");
+    emoji::picker_window(shown, osk, display, index, side, locale, recent)
 }
 
 /// Opens the menu of the tray's first item that has one, on the first

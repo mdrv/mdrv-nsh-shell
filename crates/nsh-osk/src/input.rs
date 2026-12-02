@@ -11,7 +11,7 @@ use crate::keymap::{Keymap, Mod};
 use crate::layout::{Action, Output};
 
 /// One step of the keyboard, as its device sends it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Event {
     /// Press (`down`) or release a keycode of the keymap.
     Key {
@@ -22,6 +22,22 @@ pub enum Event {
     },
     /// A modifier goes on or off. It comes before the key it applies to.
     Mod(Mod, bool),
+    /// The keymap has grown (an app typed characters no layout carries):
+    /// the map to read every later key with. The device tells the
+    /// compositor the new text before any key of it.
+    Keymap(std::sync::Arc<crate::keymap::Keymap>),
+}
+
+/// Key events hold their keys by value; a grown keymap is the one identity.
+impl PartialEq for Event {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Key { code: a, down: x }, Self::Key { code: b, down: y }) => a == b && x == y,
+            (Self::Mod(a, x), Self::Mod(b, y)) => a == b && x == y,
+            (Self::Keymap(a), Self::Keymap(b)) => std::sync::Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 /// How long a key is held before it repeats.
@@ -50,6 +66,11 @@ impl Input {
             held_since: Instant::now(),
             repeated_at: None,
         }
+    }
+
+    /// A grown keymap, once an app has typed beyond the layout.
+    pub fn set_keymap(&mut self, keymap: Arc<Keymap>) {
+        self.keymap = keymap;
     }
 
     /// The masks of the modifiers latched for the next key.
@@ -340,7 +361,7 @@ mod tests {
         fn code(&self) -> Option<u32> {
             match self {
                 Self::Key { code, .. } => Some(*code),
-                Self::Mod(..) => None,
+                Self::Mod(..) | Self::Keymap(_) => None,
             }
         }
     }

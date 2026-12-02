@@ -69,6 +69,8 @@ impl Mod {
 #[derive(Debug, Clone)]
 pub struct Keymap {
     text: String,
+    /// Every key the map numbers, in the order it numbered them.
+    outputs: Vec<Output>,
     codes: HashMap<Output, Keycode>,
     masks: HashMap<Mod, u32>,
 }
@@ -82,6 +84,46 @@ impl Keymap {
             .enumerate()
             .filter(|(_, output)| keysyms(output).is_some())
             .map(|(index, output)| (*output, Keycode::new(FIRST_KEYCODE + index as u32)))
+            .collect();
+        Self::assemble(outputs, codes)
+    }
+
+    /// This keymap with more characters numbered: what an emoji picker
+    /// types, whose characters no layout carries. Characters the map
+    /// already has keep the key they have; the rest take the next keys
+    /// over, and the text the compositor reads is compiled again.
+    pub fn extended(&self, characters: &[char]) -> Result<Self, Error> {
+        let mut outputs = self.outputs.clone();
+        for character in characters {
+            let output = Output::Char(*character);
+            if !self.has(&output) && !outputs.contains(&output) {
+                outputs.push(output);
+            }
+        }
+        let mut codes = self.codes.clone();
+        for (index, output) in outputs.iter().enumerate() {
+            // The numbering counts every key, as a layout's does; only the
+            // keys that type take a slot, as a layout's keys do.
+            if keysyms(output).is_none() {
+                continue;
+            }
+            codes
+                .entry(*output)
+                .or_insert_with(|| Keycode::new(FIRST_KEYCODE + index as u32));
+        }
+        Self::assemble(outputs, codes)
+    }
+
+    /// Whether the map numbers this key at all.
+    pub fn has(&self, output: &Output) -> bool {
+        self.codes.contains_key(output)
+    }
+
+    /// Compiles the text over numbered keys and finds the modifiers' masks.
+    fn assemble(outputs: Vec<Output>, codes: HashMap<Output, Keycode>) -> Result<Self, Error> {
+        let codes: HashMap<Output, Keycode> = codes
+            .into_iter()
+            .filter(|(_, code)| u32::from(*code) < LAST_KEYCODE)
             .collect();
         if codes.len() as u32 > LAST_KEYCODE - FIRST_KEYCODE {
             return Err(Error::Keymap(
@@ -109,7 +151,12 @@ impl Keymap {
             }
             masks.insert(m, 1 << index);
         }
-        let keymap = Self { text, codes, masks };
+        let keymap = Self {
+            text,
+            outputs,
+            codes,
+            masks,
+        };
         keymap.check(compiled)?;
         Ok(keymap)
     }
@@ -240,6 +287,34 @@ fn source(outputs: &[Output], codes: &HashMap<Output, Keycode>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_extended_keymap_numbers_new_characters_and_keeps_the_old() {
+        let keymap = Keymap::new(&Layout::qwerty()).unwrap();
+        assert!(
+            !keymap.has(&Output::Char('\u{1F600}')),
+            "an emoji is not a layout key"
+        );
+        let grown = keymap.extended(&['\u{1F600}', 'a']).unwrap();
+        let emoji = grown
+            .code(&Output::Char('\u{1F600}'))
+            .expect("the emoji is numbered");
+        assert_eq!(
+            grown.code(&Output::Char('a')),
+            keymap.code(&Output::Char('a'))
+        );
+        assert!(
+            u32::from(emoji) > u32::from(keymap.code(&Output::Char('~')).unwrap()),
+            "the emoji takes a key after every layout key"
+        );
+        let grown_twice = grown.extended(&['\u{1F601}', '\u{1F600}']).unwrap();
+        assert!(grown_twice.has(&Output::Char('\u{1F601}')));
+        assert_eq!(
+            grown_twice.code(&Output::Char('\u{1F600}')),
+            Some(emoji),
+            "the first emoji keeps its key"
+        );
+    }
 
     #[test]
     fn every_key_types_what_it_shows_and_the_keymap_stands_alone() {

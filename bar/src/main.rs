@@ -93,8 +93,8 @@ mod tests {
     #[test]
     fn the_cli_has_the_socket_words() {
         for word in [
-            "toggle", "show", "hide", "menu", "osk", "top", "bottom", "left", "right", "flip",
-            "reload",
+            "toggle", "show", "hide", "menu", "osk", "emoji", "top", "bottom", "left", "right",
+            "flip", "reload",
         ] {
             let cli = Cli::try_parse_from(["mdrv-bar", word]).unwrap();
             assert_eq!(cli.command.as_word(), word);

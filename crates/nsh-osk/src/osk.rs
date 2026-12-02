@@ -58,7 +58,7 @@ pub struct Osk {
 
 struct Inner {
     layout: Layout,
-    keymap: Arc<Keymap>,
+    keymap: RefCell<Arc<Keymap>>,
     ui: Ui,
     input: Rc<RefCell<Input>>,
     wire: Rc<RefCell<Box<dyn Wire>>>,
@@ -141,7 +141,7 @@ impl Osk {
         Self {
             inner: Rc::new(Inner {
                 layout,
-                keymap: Arc::clone(&keymap),
+                keymap: RefCell::new(Arc::clone(&keymap)),
                 ui,
                 input,
                 wire,
@@ -158,7 +158,7 @@ impl Osk {
 
     /// The mask of a modifier, as [`Self::mods`] numbers them.
     pub fn mask(&self, m: Mod) -> u32 {
-        self.inner.keymap.mask(m)
+        self.inner.keymap.borrow().mask(m)
     }
 
     /// Whether the keyboard is shown.
@@ -245,6 +245,28 @@ impl Osk {
     /// another: a script key's answer. Characters the layout has no key
     /// for stay out, as a key the keyboard lacks would.
     pub fn type_text(&self, text: &str) {
+        // Characters no layout carries (an emoji) grow the keymap first:
+        // the compositor must read the new text before any key of it.
+        let missing: Vec<char> = text
+            .chars()
+            .filter(|character| !self.inner.keymap.borrow().has(&Output::Char(*character)))
+            .collect();
+        if !missing.is_empty() {
+            match self.inner.keymap.borrow().extended(&missing) {
+                Ok(keymap) => {
+                    let keymap = Arc::new(keymap);
+                    *self.inner.keymap.borrow_mut() = Arc::clone(&keymap);
+                    self.inner
+                        .input
+                        .borrow_mut()
+                        .set_keymap(Arc::clone(&keymap));
+                    send(&self.inner.wire, &[Event::Keymap(keymap)]);
+                }
+                Err(error) => {
+                    log::warn!("osk: {error}; characters the keymap misses are left out")
+                }
+            }
+        }
         for character in text.chars() {
             self.press(Output::Char(character));
         }

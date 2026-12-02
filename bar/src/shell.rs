@@ -283,6 +283,10 @@ pub fn Bar() -> impl IntoElement {
     // Which screen's clock shows what beside itself, or nothing.
     let clock_showing = signal(None);
     let ws_showing: modules::WsShowing = signal(None);
+    // The emoji picker, per screen, and the emoji typed through it.
+    let emoji_showing = signal(None);
+    let emoji_recent = signal(Vec::<SharedString>::new());
+    let command_emoji = emoji_showing;
     spawn(async move {
         if !desktop_el::register_global_shortcut(TOGGLE, move || shown.set(!shown.get())).await {
             log::warn!(
@@ -340,6 +344,13 @@ pub fn Bar() -> impl IntoElement {
                     Command::Osk => {
                         if let Some(keyboard) = &command_osk {
                             keyboard.toggle();
+                        }
+                    }
+                    Command::Emoji => {
+                        if command_emoji.get() == Some(0) {
+                            command_emoji.set(None);
+                        } else {
+                            command_emoji.set(Some(0));
                         }
                     }
                     Command::Top => side.set(Side::Top),
@@ -424,6 +435,7 @@ pub fn Bar() -> impl IntoElement {
                     bar_opacity,
                     clock_showing,
                     ws_showing,
+                    emoji_showing,
                     index,
                 )];
                 windows.extend(menu);
@@ -441,6 +453,15 @@ pub fn Bar() -> impl IntoElement {
                     display,
                     index,
                     side,
+                ));
+                windows.push(modules::emoji_picker_window(
+                    emoji_showing,
+                    services.osk.clone(),
+                    display,
+                    index,
+                    side,
+                    locale,
+                    emoji_recent,
                 ));
                 windows
             })
@@ -531,6 +552,7 @@ fn bar_window(
     opacity: Signal<f32>,
     showing: modules::Showing,
     ws_showing: modules::WsShowing,
+    emoji: Signal<Option<usize>>,
     on_screen: usize,
 ) -> AnyElement {
     let monitor = monitor.map(|monitor| monitor.name.clone());
@@ -557,6 +579,7 @@ fn bar_window(
                 opacity,
                 showing,
                 ws_showing,
+                emoji,
                 on_screen,
             )
         })
@@ -576,6 +599,7 @@ fn strip(
     opacity: Signal<f32>,
     showing: modules::Showing,
     ws_showing: modules::WsShowing,
+    emoji: Signal<Option<usize>>,
     on_screen: usize,
 ) -> impl IntoElement {
     // The strip's way out past its edge, one way per edge: the window
@@ -644,6 +668,7 @@ fn strip(
             side.get_untracked(),
             on_screen,
             showing,
+            emoji,
         ))
 }
 

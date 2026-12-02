@@ -10,7 +10,7 @@ clap = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
 nsh-core = { workspace = true }
-nsh-base = { workspace = true }
+nsh-base = { workspace = true, features = ["emoji-picker"] }
 nsh-bundler = { workspace = true }
 nsh-hyprland = { path = "../crates/nsh-hyprland" }
 nsh-mpris = { path = "../crates/nsh-mpris" }

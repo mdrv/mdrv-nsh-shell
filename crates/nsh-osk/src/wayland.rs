@@ -11,6 +11,7 @@ use std::os::unix::io::AsFd;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
     globals::{GlobalListContents, registry_queue_init},
@@ -44,13 +45,15 @@ struct Virtual {
     queue: EventQueue<Client>,
     client: Client,
     keyboard: ZwpVirtualKeyboardV1,
+    /// The keymap the compositor read last, grown when keys are added.
+    keymap: Arc<Keymap>,
     /// The masks the keyboard's latches hold now, as `modifiers` takes them.
     masks: u32,
 }
 
 impl Virtual {
     /// Connect to the compositor and create the keyboard, with the keymap.
-    fn connect(keymap: &Keymap) -> Result<Self, Error> {
+    fn connect(keymap: Arc<Keymap>) -> Result<Self, Error> {
         if std::env::var_os("WAYLAND_DISPLAY").is_none() {
             return Err(Error::NoDisplay);
         }
@@ -85,9 +88,10 @@ impl Virtual {
             queue,
             client,
             keyboard,
+            keymap: Arc::clone(&keymap),
             masks: 0,
         };
-        device.send_keymap(keymap)?;
+        device.send_keymap(&keymap)?;
         device.roundtrip()?;
         Ok(device)
     }
@@ -108,23 +112,27 @@ impl Virtual {
     }
 
     /// Send the events of a touch, then hear the compositor out.
-    fn apply(&mut self, keymap: &Keymap, events: &[KeyboardEvent]) -> Result<(), Error> {
+    fn apply(&mut self, events: &[KeyboardEvent]) -> Result<(), Error> {
         for event in events {
-            match *event {
+            match event {
                 // The protocol's keycodes are evdev's, eight below the
                 // keymap's (xkb numbers its keys from eight); a client adds
                 // the eight back over the keymap this thread handed it.
                 KeyboardEvent::Key { code, down } => {
-                    self.keyboard.key(now_ms(), code - 8, u32::from(down))
+                    self.keyboard.key(now_ms(), code - 8, u32::from(*down))
                 }
                 KeyboardEvent::Mod(m, on) => {
-                    let mask = keymap.mask(m);
-                    self.masks = if on {
+                    let mask = self.keymap.mask(*m);
+                    self.masks = if *on {
                         self.masks | mask
                     } else {
                         self.masks & !mask
                     };
                     self.keyboard.modifiers(self.masks, 0, 0, 0)
+                }
+                KeyboardEvent::Keymap(keymap) => {
+                    self.keymap = Arc::clone(keymap);
+                    self.send_keymap(keymap)?;
                 }
             }
         }
@@ -201,7 +209,7 @@ impl Dispatch<ZwpVirtualKeyboardV1, ()> for Client {
 
 /// The keyboard's thread: keep a keyboard on the compositor, and send what the hand makes.
 pub(crate) fn run(
-    keymap: std::sync::Arc<Keymap>,
+    mut keymap: Arc<Keymap>,
     inbox: Receiver<Vec<KeyboardEvent>>,
     updates: Sender<Update>,
     stop: Stop,
@@ -209,13 +217,18 @@ pub(crate) fn run(
     let mut backoff = Backoff::new(BACKOFF_START, BACKOFF_MAX);
     while !stop.stopped() {
         let held = Instant::now();
-        match Virtual::connect(&keymap) {
+        match Virtual::connect(Arc::clone(&keymap)) {
             Ok(mut keyboard) => {
                 updates.send(Update::Connected);
                 let lost = loop {
                     match inbox.recv_timeout(TICK) {
                         Ok(events) => {
-                            if let Err(error) = keyboard.apply(&keymap, &events) {
+                            for event in &events {
+                                if let KeyboardEvent::Keymap(grown) = event {
+                                    keymap = Arc::clone(grown);
+                                }
+                            }
+                            if let Err(error) = keyboard.apply(&events) {
                                 break Some(error);
                             }
                         }
