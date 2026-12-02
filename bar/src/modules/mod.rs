@@ -6,6 +6,7 @@ mod battery;
 mod clock;
 pub(crate) mod keyboard;
 mod media;
+mod system;
 mod tray;
 mod workspaces;
 

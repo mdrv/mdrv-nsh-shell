@@ -8,13 +8,15 @@ use nsh_osk::Osk;
 use nsh_upower::Upower;
 
 use super::ui::{self, bar_button, theme};
-use super::{Side, TrayPart, battery, keyboard, tray};
+use super::{Side, TrayPart, battery, keyboard, system, tray};
 
 /// The right end of the strip (its bottom along a vertical edge): the
-/// battery (when there is one to show), a hairline, the clock, the keyboard
-/// (when there is one), the hide button, which points off `side`'s edge.
-/// Along a vertical edge the groups stack, the hairlines lie flat, the
-/// battery is its glyph and the clock its hours over its minutes.
+/// battery (when there is one to show), the machine's memory and the
+/// graphics memory (when a card reports any), a hairline, the clock, the
+/// keyboard (when there is one), the hide button, which points off
+/// `side`'s edge. Along a vertical edge the groups stack, the hairlines
+/// lie flat, the battery is its glyph and the clock its hours over its
+/// minutes.
 pub(crate) fn right(
     hide: impl Fn() + 'static,
     upower: Option<Upower>,
@@ -44,6 +46,12 @@ pub(crate) fn right(
             .child(ui::text::separator(vertical))
             .child(battery::battery(upower, vertical));
     }
+    if let Some(graphics) = system::graphics(vertical) {
+        group = group.child(ui::text::separator(vertical)).child(graphics);
+    }
+    group = group
+        .child(ui::text::separator(vertical))
+        .child(system::memory(vertical));
     let time = if vertical {
         let hours = move || now.get().chars().take(2).collect::<String>();
         let minutes = move || now.get().chars().skip(3).take(2).collect::<String>();
