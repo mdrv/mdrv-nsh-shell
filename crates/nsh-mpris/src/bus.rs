@@ -44,6 +44,25 @@ pub(crate) async fn listen(
     let conn = connect(address, Bus::Session).await?;
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
 
+    // The rules come before the first reading: a change the bus hears
+    // of while the players are asked waits in the stream and lands on
+    // the state the reading made, never between the two.
+    let mut owners = dbus.receive_name_owner_changed().await?;
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .path(PATH)?
+        .interface("org.freedesktop.DBus.Properties")?
+        .member("PropertiesChanged")?
+        .build();
+    let mut properties = MessageStream::for_match_rule(rule, &conn, None).await?;
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .path(PATH)?
+        .interface(PLAYER)?
+        .member("Seeked")?
+        .build();
+    let mut seeks = MessageStream::for_match_rule(rule, &conn, None).await?;
+
     let mut tracker = Tracker::new();
     // The bus names players sign their signals with are the unique ones;
     // this gets back to the names people know.
@@ -67,22 +86,6 @@ pub(crate) async fn listen(
         }
     }
     sender.send(Update::Connected(tracker.players().to_vec()));
-
-    let mut owners = dbus.receive_name_owner_changed().await?;
-    let rule = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .path(PATH)?
-        .interface("org.freedesktop.DBus.Properties")?
-        .member("PropertiesChanged")?
-        .build();
-    let mut properties = MessageStream::for_match_rule(rule, &conn, None).await?;
-    let rule = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .path(PATH)?
-        .interface(PLAYER)?
-        .member("Seeked")?
-        .build();
-    let mut seeks = MessageStream::for_match_rule(rule, &conn, None).await?;
     let mut tick = 0_u32;
 
     loop {

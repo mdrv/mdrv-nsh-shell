@@ -41,10 +41,9 @@ pub(crate) async fn listen(
     let conn = connect(address, Bus::System).await?;
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
 
-    let mut tracker = Tracker::new();
-    read(&conn, &mut tracker).await?;
-    sender.send(Update::Connected(tracker.power().clone()));
-
+    // The rules come before the first reading: a change the bus hears
+    // of while the daemon is asked waits in the stream and lands on
+    // the state the reading made, never between the two.
     let mut owners = dbus
         .receive_name_owner_changed_with_args(&[(0, NAME)])
         .await?;
@@ -55,6 +54,10 @@ pub(crate) async fn listen(
         .member("PropertiesChanged")?
         .build();
     let mut properties = MessageStream::for_match_rule(rule, &conn, None).await?;
+
+    let mut tracker = Tracker::new();
+    read(&conn, &mut tracker).await?;
+    sender.send(Update::Connected(tracker.power().clone()));
 
     loop {
         let sleep = async_io::Timer::after(TICK);
