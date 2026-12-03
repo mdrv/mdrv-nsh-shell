@@ -3157,6 +3157,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-audio"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "nsh-core",
+ "nsh-dbus",
+ "nsh-service",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nsh-base"
 version = "0.8.0"
 dependencies = [
