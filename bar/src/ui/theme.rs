@@ -21,6 +21,8 @@ pub(crate) const TEXT: f32 = 13.0;
 pub(crate) const GAP: f32 = 6.0;
 /// A vertical hairline.
 pub(crate) const SEPARATOR: f32 = 1.0;
+/// A control's padding from its sides.
+pub(crate) const INSET: f32 = 10.0;
 
 const fn tone(hex: u32, alpha: f32) -> AdaptiveColor {
     let color = rgba(hex << 8 | (alpha * 255.0 + 0.5) as u32).to_hsla();

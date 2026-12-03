@@ -45,14 +45,17 @@ pub(crate) fn BarButton(props: BarButtonProps, cx: Scope<BarButtonEvent>) -> imp
     let button = if props.vertical.get() {
         button.w_full().h(px(theme::TARGET))
     } else {
-        button.h_full().min_w(px(theme::TARGET)).px(px(10.0))
+        button
+            .h_full()
+            .min_w(px(theme::TARGET))
+            .px(px(theme::INSET))
     };
     button
         .rounded(px(theme::RADIUS))
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(5.0))
+        .gap(px(theme::GAP))
         .transition_colors()
         .duration(theme::motion::INSTANT.duration_ms)
         .hover(|s| s.bg(theme::colors::HOVER))

@@ -27,8 +27,17 @@ const COLUMNS: u32 = 10;
 /// The panel's size: the cells' width with its padding, and the tabs, a
 /// rule and nine rows of cells.
 const PADDING: f32 = 12.0;
+const ROWS: u32 = 9;
+/// The tabs' row: a touch target to a group, with the pad under it.
+const TABS_H: f32 = theme::TARGET;
+const TABS_PAD: f32 = 6.0;
+/// A tab: as wide as a cell is short, its icon smaller than a key's.
+const TAB_WIDTH: f32 = CELL - 4.0;
+const TAB_ICON: f32 = 20.0;
+/// Between the tabs: ten tabs and nine gaps fit the panel's width.
+const TAB_GAP: f32 = 4.0;
 const WIDTH: f32 = COLUMNS as f32 * CELL + 2.0 * PADDING;
-const HEIGHT: f32 = 2.0 * PADDING + 40.0 + 1.0 + 9.0 * CELL;
+const HEIGHT: f32 = 2.0 * PADDING + TABS_H + TABS_PAD + theme::SEPARATOR + ROWS as f32 * CELL;
 
 /// The emoji button's glyph, in the Nerd Font.
 const EMOJI: &str = "\u{f118}";
@@ -198,9 +207,9 @@ fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl I
     let tabs = view()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .h(px(40.0))
-        .pb(px(6.0))
+        .gap(px(TAB_GAP))
+        .h(px(TABS_H + TABS_PAD))
+        .pb(px(TABS_PAD))
         .children(
             TABS.iter()
                 .zip(names)
@@ -277,8 +286,8 @@ fn tab(
 ) -> AnyElement {
     let pressed = chosen;
     view()
-        .w(px(CELL - 4.0))
-        .h(px(34.0))
+        .w(px(TAB_WIDTH))
+        .h(px(theme::TARGET))
         .flex()
         .items_center()
         .justify_center()
@@ -293,7 +302,7 @@ fn tab(
         .hover(|style| style.bg(theme::colors::HOVER))
         .label(name)
         .on_press(move || pressed.set(id))
-        .child(text(SharedString::from(icon)).text_size(px(20.0)))
+        .child(text(SharedString::from(icon)).text_size(px(TAB_ICON)))
         .into_element()
 }
 
@@ -306,7 +315,7 @@ mod tests {
     use nsh_osk::testing::{Recording, over};
     use nsh_testing::{Headless, windowed_root};
 
-    use super::{Side, picker, picker_window};
+    use super::{HEIGHT, Side, WIDTH, picker, picker_window};
 
     /// The picker, as the bar composes it, in the card's box: the
     /// grid's emptiness on the device must repro here, headless.
@@ -314,7 +323,7 @@ mod tests {
     fn Probe() -> impl IntoElement {
         let osk = over(Box::new(Recording(Arc::new(Mutex::new(Vec::new())))));
         let recent = signal(Vec::<SharedString>::new());
-        view().w(px(504.0)).h(px(491.0)).flex_col().child(picker(
+        view().w(px(WIDTH)).h(px(HEIGHT)).flex_col().child(picker(
             osk,
             crate::config::Locale::En,
             recent,
