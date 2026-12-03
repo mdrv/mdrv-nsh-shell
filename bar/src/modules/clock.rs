@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use chrono::{Datelike, NaiveDate};
+use chrono::Datelike;
 use nsh_core::{
     desktop::{Display, WindowKind},
     element::{AnyElement, ElementRef, SharedString, effect, overlay, spawn, timer},
