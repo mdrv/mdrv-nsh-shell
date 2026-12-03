@@ -37,12 +37,19 @@ pub fn sinks(sinks_json: &str, default: &str) -> Option<Sinks> {
                 (mean / FULL) as f32
             })
             .unwrap_or(0.0);
+        let port = sink.get("active_port").and_then(|p| p.as_str()).map(|p| {
+            p.strip_prefix("[Out] ")
+                .or_else(|| p.strip_prefix("[In] "))
+                .unwrap_or(p)
+                .to_owned()
+        });
         list.push(Sink {
             default: name == default,
             name,
             description,
             mute,
             volume,
+            port,
         });
     }
     Some(Sinks {
@@ -92,6 +99,12 @@ mod tests {
         assert_eq!(sinks.default, default);
         let (hdmi, speaker) = (&sinks.list[0], &sinks.list[1]);
         assert!(!hdmi.default, "the HDMI sink is not the default one");
+        assert_eq!(hdmi.port, None, "a port the daemon does not say is none");
+        assert_eq!(
+            sinks.list[1].port.as_deref(),
+            Some("Speaker"),
+            "the port the sink speaks through, as its own word"
+        );
         assert_eq!(hdmi.volume, 0.0, "the HDMI sink is silent");
         assert!(
             speaker.default,

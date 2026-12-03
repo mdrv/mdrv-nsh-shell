@@ -4,12 +4,14 @@
 mod active_window;
 mod battery;
 mod clock;
+mod control;
 mod emoji;
 pub(crate) mod keyboard;
 mod media;
 mod system;
 
 pub(crate) use clock::Showing;
+pub(crate) use control::window as control_window;
 pub(crate) use emoji::recent_load;
 pub(crate) use tray::menu_layer;
 pub(crate) use workspaces::Showing as WsShowing;
@@ -84,10 +86,11 @@ pub(crate) fn right(
     on_screen: usize,
     showing: clock::Showing,
     emoji: Signal<Option<usize>>,
+    control: Signal<Option<usize>>,
     clock: ElementRef,
 ) -> AnyElement {
     clock::right(
-        hide, upower, tray, osk, vertical, side, on_screen, showing, emoji, clock,
+        hide, upower, tray, osk, vertical, side, on_screen, showing, emoji, control, clock,
     )
 }
 

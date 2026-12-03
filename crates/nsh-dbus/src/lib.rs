@@ -21,6 +21,9 @@ pub use self::connect::{Bus, connect, connect_blocking};
 pub use self::error::Error;
 pub use self::follow::{Listen, follow};
 
+/// The machine's power, asked of logind.
+pub mod logind;
+
 /// The reading of property values.
 pub mod decode {
     use super::*;

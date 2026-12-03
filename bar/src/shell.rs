@@ -16,6 +16,7 @@
 //! from the one it lies on, and `mdrv-bar reload` reads the settings file
 //! again — as its watcher does when the file changes.
 
+use nsh_audio::Audio;
 use nsh_core::{
     desktop::{
         Display, WindowAnchor, WindowAttributes, WindowExclusiveZone, WindowKind,
@@ -55,6 +56,8 @@ struct Services {
     /// compositor's virtual keyboard from a thread, and comes back on its
     /// own while it cannot.
     osk: Option<Osk>,
+    /// The machine's sinks, when `pactl` answered.
+    audio: Option<Audio>,
 }
 
 impl std::fmt::Debug for Services {
@@ -64,6 +67,7 @@ impl std::fmt::Debug for Services {
             .field("mpris", &self.mpris.is_some())
             .field("upower", &self.upower.is_some())
             .field("osk", &self.osk.is_some())
+            .field("audio", &self.audio.is_some())
             .finish()
     }
 }
@@ -269,6 +273,7 @@ pub fn Bar() -> impl IntoElement {
         mpris,
         upower,
         osk: keyboard,
+        audio: Audio::connect().ok(),
     };
     let command_tray = tray.clone();
     let command_osk = services.osk.clone();
@@ -289,6 +294,8 @@ pub fn Bar() -> impl IntoElement {
     // The emoji picker, per screen, and the emoji typed through it.
     let emoji_showing = signal(None);
     let emoji_recent = signal(modules::recent_load());
+    // The control card, per screen.
+    let control_showing = signal(None);
     // A hidden strip has no clock and no workspace numbers to show
     // anything beside: the cards go with it.
     effect({
@@ -301,6 +308,7 @@ pub fn Bar() -> impl IntoElement {
         }
     });
     let command_emoji = emoji_showing;
+    let command_control = control_showing;
     spawn(async move {
         if !desktop_el::register_global_shortcut(TOGGLE, move || shown.set(!shown.get())).await {
             log::warn!(
@@ -365,6 +373,13 @@ pub fn Bar() -> impl IntoElement {
                             command_emoji.set(None);
                         } else {
                             command_emoji.set(Some(0));
+                        }
+                    }
+                    Command::Control => {
+                        if command_control.get() == Some(0) {
+                            command_control.set(None);
+                        } else {
+                            command_control.set(Some(0));
                         }
                     }
                     Command::Top => side.set(Side::Top),
@@ -453,6 +468,7 @@ pub fn Bar() -> impl IntoElement {
                     clock_showing,
                     ws_showing,
                     emoji_showing,
+                    control_showing,
                     clock_ref.clone(),
                     index,
                 )];
@@ -481,6 +497,13 @@ pub fn Bar() -> impl IntoElement {
                     side,
                     locale,
                     emoji_recent,
+                ));
+                windows.push(modules::control_window(
+                    control_showing,
+                    services.audio.clone(),
+                    display,
+                    index,
+                    side,
                 ));
                 windows
             })
@@ -572,6 +595,7 @@ fn bar_window(
     showing: modules::Showing,
     ws_showing: modules::WsShowing,
     emoji: Signal<Option<usize>>,
+    control: Signal<Option<usize>>,
     clock: ElementRef,
     on_screen: usize,
 ) -> AnyElement {
@@ -600,6 +624,7 @@ fn bar_window(
                 showing,
                 ws_showing,
                 emoji,
+                control,
                 clock,
                 on_screen,
             )
@@ -621,6 +646,7 @@ fn strip(
     showing: modules::Showing,
     ws_showing: modules::WsShowing,
     emoji: Signal<Option<usize>>,
+    control: Signal<Option<usize>>,
     clock: ElementRef,
     on_screen: usize,
 ) -> impl IntoElement {
@@ -691,6 +717,7 @@ fn strip(
             on_screen,
             showing,
             emoji,
+            control,
             clock,
         ))
 }

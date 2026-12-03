@@ -14,6 +14,8 @@ nsh-base = { workspace = true, features = ["emoji-picker"] }
 nsh-bundler = { workspace = true }
 nsh-hyprland = { path = "../crates/nsh-hyprland" }
 nsh-mpris = { path = "../crates/nsh-mpris" }
+nsh-audio = { path = "../crates/nsh-audio" }
+nsh-dbus = { path = "../crates/nsh-dbus" }
 nsh-osk = { path = "../crates/nsh-osk" }
 nsh-tray = { path = "../crates/nsh-tray" }
 nsh-upower = { path = "../crates/nsh-upower" }

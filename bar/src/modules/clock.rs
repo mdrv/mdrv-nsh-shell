@@ -16,7 +16,7 @@ use nsh_osk::Osk;
 use nsh_upower::Upower;
 
 use super::ui::{self, bar_button, theme};
-use super::{Side, TrayPart, battery, emoji, keyboard, system, tray};
+use super::{Side, TrayPart, battery, control, emoji, keyboard, system, tray};
 use crate::config::Locale;
 
 /// One calendar day's cell.
@@ -127,6 +127,7 @@ pub(crate) fn right(
     on_screen: usize,
     showing: Showing,
     emoji: Signal<Option<usize>>,
+    control: Signal<Option<usize>>,
     anchor: ElementRef,
 ) -> AnyElement {
     let now = signal(clock());
@@ -218,6 +219,7 @@ pub(crate) fn right(
         .child(time)
         .children(osk.map(|osk| keyboard::toggle(osk, vertical)))
         .child(emoji::toggle(emoji, vertical, on_screen))
+        .child(control::toggle(control, vertical, on_screen))
         .child(
             bar_button()
                 .vertical(vertical)

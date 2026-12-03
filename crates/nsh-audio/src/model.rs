@@ -14,6 +14,9 @@ pub struct Sink {
     pub volume: f32,
     /// Whether the sink is the sounds' default way out.
     pub default: bool,
+    /// The port the sink speaks through, as its own word ("Speaker",
+    /// "HDMI3"), when the daemon says one.
+    pub port: Option<String>,
 }
 
 /// All the sinks as the daemon says, with the default one's name.

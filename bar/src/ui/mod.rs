@@ -3,8 +3,10 @@
 
 pub(crate) mod button;
 pub(crate) mod keys;
+pub(crate) mod slider;
 pub(crate) mod text;
 pub(crate) mod theme;
 
 pub(crate) use button::bar_button;
 pub(crate) use keys::key_button;
+pub(crate) use slider::slider;
