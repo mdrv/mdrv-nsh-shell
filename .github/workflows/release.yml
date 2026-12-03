@@ -77,6 +77,9 @@ jobs:
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
+          # The step runs in dist, not a git tree: the repository is named,
+          # not discovered. The tag a push delivered is taken at its word.
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           rev=$(cat ../mdrv-nsh-shell/nsh.rev)
@@ -85,5 +88,5 @@ jobs:
           # A run that comes again for the same tag finds the release and
           # replaces its files.
           gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --verify-tag --title "$TAG" --notes "$notes"
+            || gh release create "$TAG" --title "$TAG" --notes "$notes"
           gh release upload "$TAG" ./* --clobber
