@@ -3,7 +3,9 @@
 This repo is the consumer side of the [nsh fork](https://github.com/mdrv/nsh)
 (see its `MDRV.md` for the fork's own story: what is patched against
 upstream, the sync history, the branch policy). The bar links the fork's
-`linux+android` branch by path deps (`../nsh/crates/...`), and it does not
+`linux+android` branch by path deps (`../nsh/crates/...`); CI and the
+releases check the fork out at the commit `nsh.rev` names — what is
+tested is what a release builds. And it does not
 merely prefer the fork — several of its behaviors do not exist upstream.
 This file records which, so the next upstream merge knows what to re-verify
 on the device beyond the tests.

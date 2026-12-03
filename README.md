@@ -64,7 +64,7 @@ A bind reaches the words from the compositor:
 bind = SUPER, B, exec, mdrv-bar osk
 bind = SUPER SHIFT, B, exec, mdrv-bar emoji
 bind = SUPER, C, exec, mdrv-bar control
-exec-once = mdrv-bar
+exec-once = flock -n /tmp/mdrv-bar.lock mdrv-bar
 ```
 
 ## Configuring
