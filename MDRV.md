@@ -25,11 +25,15 @@ on the device beyond the tests.
   would shrink the strip's layout).
 
 - **Hover without a motion** (nsh `b29796f45`) and **the hover cleared on
-  leaving** (nsh `79e238bcc`). The keyboard's keys and the picker's cells
-  wash under a pointer that enters the window without a motion to follow
-  (a warp, a tablet's first contact) and un-wash when it leaves — at the
-  GTK crossing controllers, not the legacy ones. Without the patches a
-  hover works once and then never again.
+  leaving** (nsh `79e238bcc`). The keyboard's keys, the picker's cells and
+  the strip's buttons wash under a pointer that enters the window without
+  a motion to follow (a warp, a tablet's first contact) and un-wash when
+  it leaves — at the GTK crossing controllers, not the legacy ones. The
+  tooltips on the strip's toggles and the power row wait on the same
+  hover: a view is hovered only when its own classes or listeners say it
+  is hoverable, so each of these carries a wash that listens for itself
+  (a builder's `.hover()` refinement alone is never heard). Without the
+  patches a hover works once and then never again.
 
 - **The keyboard's wayland backend** (`crates/nsh-osk`) is a fork crate,
   not a patch: the compositor's virtual keyboard, a keymap compiled from
@@ -45,20 +49,27 @@ on the device beyond the tests.
 `cargo test --workspace --features mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing`
 headless, and on the device — the strip at its edge under windows, a tray
 menu and the date cards anchored to their triggers, a key washed by a
-pointer that enters without a motion and cleared when it leaves, and a
-pick of an emoji the keymap had never grown.
+pointer that enters without a motion and cleared when it leaves, a pick
+of an emoji the keymap had never grown, a strip toggle's tooltip after
+its delay, a slider of the control card dragged (the brightness, a sink),
+a sink made the default by a press on its name, and a power word's
+confirm card — its question, its take-back, and the ask taken back by
+itself after ten seconds.
 
 The bar's headless tests hold the shapes (the title's cut at the middle
-half, the picker's grid, the formats' flick directions); the hover and
-the anchors are device checks — their platform side has no headless test.
+half, the picker's grid, the formats' flick directions, the
+configuration's settings and what it refuses); the hover and the anchors
+are device checks — their platform side has no headless test — and so are
+the control card's sliders and its confirm card.
 
 ## House rules
 
-- The bar is its own client: `mdrv-bar toggle|osk|emoji|menu|reload` from
-  `target/debug/`. `super+b` and `super+shift+b` reach these through
+- The bar is its own client: `mdrv-bar toggle|osk|emoji|control|menu|reload`
+  from `target/debug/`. `super+b` and `super+shift+b` reach these through
   Hyprland's binds (`~/.config/hypr/hyprland.lua`).
 - The bar's config is TypeScript at `~/.config/mdrv-bar/config.ts`,
-  authored by hand, run by the engine.
+  authored by hand, run by the engine; its settings are the README's
+  table, and the picker's `recents.json` sits next to it.
 - Relaunching the bar by hand kills the old one first; logs go under
   `target/logs/<name>.log`. A probe or a test app must be killed before
   the user touches the keyboard again.

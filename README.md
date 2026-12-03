@@ -6,18 +6,19 @@ branch, which carries the layer shell support the bar's windows need).
 It replaces a QuickShell bar.
 
 Rust only: no TSX. Every service is a crate of its own, shaped like an
-nshm module (`crates/`), and the bar is an app that uses them.
+nsh module (`crates/`), and the bar is an app that uses them.
 
-| Crate        | What it does                                                                                                                                                                                                                                                                                             |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| nsh-hyprland | Hyprland's two sockets: workspaces, windows and monitors as signals, the event stream, requests and dispatchers                                                                                                                                                                                          |
-| nsh-mpris    | the session bus's media players as signals (the players, the active one, play/pause, next, previous, seek)                                                                                                                                                                                               |
-| nsh-upower   | the system bus's power daemon as signals: the battery a bar shows (percent, state, time left), the lid, whether the machine runs on a battery                                                                                                                                                            |
-| nsh-tray     | the system tray as signals: the items in the order they came, each with the icon to show and its menu, and the calls back (activate, a line of the menu)                                                                                                                                                 |
-| nsh-osk      | the on-screen keyboard: a QWERTY layout of two pages as data, an XKB keymap compiled from it, the compositor's virtual keyboard on a thread of its own, and a hand that turns touches into key events (shift latch, backspace repeat)                                                                    |
-| nsh-service  | what the service modules share: a channel from a thread of its own to the engine thread, a stop flag, a backoff                                                                                                                                                                                          |
-| nsh-dbus     | what the D-Bus modules share: connecting, reading properties, following `PropertiesChanged`, a listener thread that reconnects                                                                                                                                                                           |
-| bar          | the strip: a layer-shell window at the bottom edge of each screen, with the workspaces, the active player's track, the window title, the tray (its items, and their menus in a window of their own), the battery and a clock, and a button for each end: it hides itself, it shows the keyboard; `mdrv-bar toggle` or `super+b` hide it, `mdrv-bar menu` opens a tray menu, `mdrv-bar osk` shows the keyboard |
+| Crate        | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| nsh-hyprland | Hyprland's two sockets: workspaces, windows and monitors as signals, the event stream, requests and dispatchers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| nsh-mpris    | the session bus's media players as signals (the players, the active one, play/pause, next, previous, seek)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| nsh-upower   | the system bus's power daemon as signals: the battery a bar shows (percent, state, time left), the lid, whether the machine runs on a battery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| nsh-tray     | the system tray as signals: the items in the order they came, each with the icon to show and its menu, and the calls back (activate, a line of the menu)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| nsh-osk      | the on-screen keyboard: a QWERTY layout of two pages as data, an XKB keymap compiled from it, the compositor's virtual keyboard on a thread of its own, and a hand that turns touches into key events (shift latch, backspace repeat)                                                                                                                                                                                                                                                                                                                                                                                                     |
+| nsh-audio    | the machine's sinks as signals (the default sink, each sink's volume and mute), read through `pactl` and followed on its event stream, and the calls back (a sink's volume, its mute, the default sink)                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| nsh-service  | what the service modules share: a channel from a thread of its own to the engine thread, a stop flag, a backoff                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| nsh-dbus     | what the D-Bus modules share: connecting, reading properties, following `PropertiesChanged`, a listener thread that reconnects; and logind's power words (power off, reboot, suspend)                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| bar          | the strip: a layer-shell window at the bottom edge of each screen, with the workspaces, the active player's track, the window title, the tray (its items, and their menus in a window of their own), the battery and a clock, and a button for each end: it hides itself, it shows the keyboard, it shows the emoji picker, it shows the control card (the screen's brightness, the sinks' volume, and the power words, each asking again before it goes through); `mdrv-bar toggle` or `super+b` hide it, `mdrv-bar menu` opens a tray menu, `mdrv-bar osk` shows the keyboard, `mdrv-bar emoji` the picker, `mdrv-bar control` the card |
 
 ## Layout
 
@@ -26,10 +27,72 @@ crates/nsh-hyprland/   the Hyprland module (pure std: ipc, tracker) + its nsh fa
 crates/nsh-mpris/      the MPRIS module (a listener thread, a pure tracker) + its nsh face
 crates/nsh-upower/     the UPower module (a listener thread, a pure tracker) + its nsh face
 crates/nsh-service/    the channel, stop flag and backoff the modules share
-crates/nsh-dbus/       the D-Bus plumbing the bus modules share
+crates/nsh-dbus/       the D-Bus plumbing the bus modules share, and logind's power words
 crates/nsh-tray/       the tray module (a listener thread on the `system-tray` client) + its nsh face
 crates/nsh-osk/        the keyboard module (layout, keymap, input hand, the virtual keyboard's thread) + its testing wire
-bar/                   the bar app (nsh Rust app: layer-shell strip, its modules, the keyboard's window)
+crates/nsh-audio/      the audio module (a listener thread on `pactl subscribe`, a pure decoder of `pactl`'s JSON) + its testing face
+bar/                   the bar app (nsh Rust app: layer-shell strip, its modules, the windows of the keyboard, the picker and the control card)
+```
+
+## Using it
+
+The bar is its own client: the binary runs the strip, and the same binary
+sent a word drives it, so a compositor key binding can.
+
+| Word                                     | What the bar does                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------- |
+| `toggle`, `show`, `hide`                 | the strip's visibility                                              |
+| `osk`                                    | the on-screen keyboard, shown or hidden                             |
+| `emoji`                                  | the emoji picker of the first screen, shown or hidden               |
+| `control`                                | the control card of the first screen, shown or hidden               |
+| `menu`                                   | the menu of the tray's first item that has one, opened or closed    |
+| `top`, `bottom`, `left`, `right`, `flip` | the strip's edge: a named one, or the one across from where it lies |
+| `reload`                                 | the configuration file, read again and applied                      |
+
+The control card holds the screen's brightness, a row for each sink (its
+slider, its mute; a press on the sink's name makes it the default one)
+and the power words: suspend, reboot and power off. A power word asks again
+first — a card over the card, with its question and two answers — unless
+the configuration says otherwise; an ask left waiting is taken back after
+ten seconds. The picker keeps what was picked lately (`recents.json`, next
+to the configuration), so the next pick is one tap away.
+
+A bind reaches the words from the compositor:
+
+```
+# ~/.config/hypr/hyprland.conf
+bind = SUPER, B, exec, mdrv-bar osk
+bind = SUPER SHIFT, B, exec, mdrv-bar emoji
+bind = SUPER, C, exec, mdrv-bar control
+exec-once = mdrv-bar
+```
+
+## Configuring
+
+The settings are TypeScript at `~/.config/mdrv-bar/config.ts`, authored by
+hand. The bar reads the file when it starts and watches it while it runs;
+`mdrv-bar reload` reads it either way. A file that does not compile, that
+throws, or that names a setting that is not one is refused whole: the bar
+keeps its settings and says why in its log.
+
+| Setting            | Default  | What it is                                                                   |
+| ------------------ | -------- | ---------------------------------------------------------------------------- |
+| `position`         | `bottom` | the screen edge the strip lies on: `bottom`, `top`, `left` or `right`        |
+| `opacity.bar`      | `0.72`   | how much of the strip's color covers the desktop: 0 is see-through, 1 solid  |
+| `opacity.keyboard` | `1.0`    | the same for the keyboard's surface                                          |
+| `locale`           | `en`     | the language the day and the month are named in: `en` or `id`                |
+| `watch`            | `true`   | whether a change of the file applies while the bar runs                      |
+| `power.confirm`    | `true`   | whether a power word asks again before it goes through; `false` acts at once |
+
+```ts
+// ~/.config/mdrv-bar/config.ts
+export default {
+	position: 'bottom',
+	opacity: { bar: 0.72, keyboard: 1.0 },
+	locale: 'en',
+	watch: true,
+	power: { confirm: true },
+}
 ```
 
 ## Building
@@ -39,10 +102,34 @@ The workspace expects the nsh fork next to it (`../nsh/crates/...`, see
 checkout, or the app and its host would link two `nsh-core`s.
 
 ```sh
-cargo test --workspace --features mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing
+cargo test --workspace --features mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing,nsh-audio/testing
 cargo run -p mdrv-bar        # from bar/, `nsh run` builds the real host
 
 # A player on the session bus, to try the strip's media button by hand
 # (`playerctl -p fake play-pause`):
 cargo run -p nsh-mpris --features testing --example fake-player -- fake
 ```
+
+CI (`.github/workflows/ci.yml`) runs the same tests, clippy and the format
+check on an Ubuntu runner, and builds the release binary; the tests need
+no display.
+
+## Installing
+
+The bar is one binary. Built in release, it goes anywhere the compositor's
+autostart finds it:
+
+```sh
+cargo build --release -p mdrv-bar
+install -Dm755 target/release/mdrv-bar ~/.local/bin/mdrv-bar
+```
+
+At run time the strip reads the machine through what is on it: `pactl`
+for the sinks (without it the control card has no sink rows),
+`brightnessctl` for the backlight, and logind over the system bus for the
+power words.
+
+## License
+
+Apache-2.0 (`LICENSE`), as nsh. The fork the workspace links is
+[`mdrv/nsh`](https://github.com/mdrv/nsh), branch `linux+android`.

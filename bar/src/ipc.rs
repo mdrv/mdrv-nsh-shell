@@ -1,9 +1,10 @@
 //! The bar's command socket: `mdrv-bar toggle` (or `show` / `hide` / `menu`
-//! / `osk` / `top` / `bottom` / `left` / `right` / `flip` / `reload`) writes
-//! one word to it, as `qs ipc call bar toggle` did for the QuickShell bar,
-//! so a compositor key binding can drive the strip. The engine thread awaits
-//! [`Commands`] (crate-private); a thread of its own reads the socket, and
-//! the configuration's watcher hands what it reads through the same queue.
+//! / `osk` / `emoji` / `control` / `top` / `bottom` / `left` / `right` /
+//! `flip` / `reload`) writes one word to it, as `qs ipc call bar toggle` did
+//! for the QuickShell bar, so a compositor key binding can drive the strip.
+//! The engine thread awaits [`Commands`] (crate-private); a thread of its
+//! own reads the socket, and the configuration's watcher hands what it
+//! reads through the same queue.
 
 use std::{
     collections::VecDeque,
