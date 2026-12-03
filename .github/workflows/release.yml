@@ -48,7 +48,7 @@ jobs:
         run: |
           mkdir dist
           cp target/release/mdrv-bar dist/
-          tar --zstd -cf "dist/$ASSET" -C dist mdrv-bar
+          tar -I "zstd -19 -T0" -cf "dist/$ASSET" -C dist mdrv-bar
           (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
       - uses: actions/upload-artifact@v7
         with:
@@ -89,4 +89,7 @@ jobs:
           # replaces its files.
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --title "$TAG" --notes "$notes"
-          gh release upload "$TAG" ./* --clobber
+          # The archives and their sums go up, not the bare binary the pack
+          # copied from: an asset without an architecture in its name
+          # misleads the machine that reads it.
+          gh release upload "$TAG" ./*.tar.zst ./*.tar.zst.sha256 --clobber
