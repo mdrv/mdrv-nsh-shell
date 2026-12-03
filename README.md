@@ -99,7 +99,9 @@ export default {
 
 The workspace expects the nsh fork next to it (`../nsh/crates/...`, see
 `Cargo.toml`): the `nsh` that runs an app must be built from that
-checkout, or the app and its host would link two `nsh-core`s.
+checkout, or the app and its host would link two `nsh-core`s. CI and
+the releases build against the commit `nsh.rev` names; move the file
+when the fork moves.
 
 ```sh
 cargo test --workspace --features mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing,nsh-audio/testing
@@ -112,24 +114,51 @@ cargo run -p nsh-mpris --features testing --example fake-player -- fake
 
 CI (`.github/workflows/ci.yml`) runs the same tests, clippy and the format
 check on an Ubuntu runner, and builds the release binary; the tests need
-no display.
+no display. A push of a `v*` tag builds the release for both
+architectures and publishes it (`.github/workflows/release.yml`).
 
 ## Installing
 
-The bar is one binary. Built in release, it goes anywhere the compositor's
-autostart finds it:
+A release is two archives, one per architecture (`x86_64`, `aarch64`),
+each with a checksum. A machine installs the bar from the latest one
+without building it:
 
 ```sh
-cargo build --release -p mdrv-bar
-install -Dm755 target/release/mdrv-bar ~/.local/bin/mdrv-bar
+arch=$(uname -m)   # x86_64 or aarch64
+cd "$(mktemp -d)"
+curl -fLO "https://github.com/mdrv/mdrv-nsh-shell/releases/latest/download/mdrv-bar-linux-$arch.tar.zst"
+curl -fLO "https://github.com/mdrv/mdrv-nsh-shell/releases/latest/download/mdrv-bar-linux-$arch.tar.zst.sha256"
+sha256sum -c "mdrv-bar-linux-$arch.tar.zst.sha256"
+mkdir -p ~/.local/bin
+tar -xf "mdrv-bar-linux-$arch.tar.zst" -C ~/.local/bin mdrv-bar
 ```
+
+The binary links GTK4 and gtk4-layer-shell, and draws the strip's icons
+with JetBrainsMono Nerd Font; without the font the glyphs fall back to
+boxes. The layer shell is packaged nearly everywhere:
+
+| Where                              | Package                                                    |
+| ---------------------------------- | ---------------------------------------------------------- |
+| Arch, Arch Linux ARM               | `gtk4-layer-shell` (extra)                                  |
+| Debian 13, Ubuntu 25.04 and newer  | `libgtk4-layer-shell0`                                      |
+| Fedora, Alpine edge                | `gtk4-layer-shell`                                          |
+| Ubuntu 24.04                       | none packaged: build v1.3.0 from source (CI's `linux-deps` action has the commands) |
 
 At run time the strip reads the machine through what is on it: `pactl`
 for the sinks (without it the control card has no sink rows),
 `brightnessctl` for the backlight, and logind over the system bus for the
-power words.
+power words. Hyprland answers the workspaces and the window's title; the
+bar runs without them, thinner.
+
+The session starts it once, guarded against a second copy:
+
+```sh
+# ~/.config/hypr/hyprland.conf
+exec-once = flock -n /tmp/mdrv-bar.lock mdrv-bar
+```
 
 ## License
 
 Apache-2.0 (`LICENSE`), as nsh. The fork the workspace links is
-[`mdrv/nsh`](https://github.com/mdrv/nsh), branch `linux+android`.
+[`mdrv/nsh`](https://github.com/mdrv/nsh), branch `linux+android`; a
+release says which commit of it it was built against.
