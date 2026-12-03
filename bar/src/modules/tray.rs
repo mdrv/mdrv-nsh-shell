@@ -333,6 +333,9 @@ fn row(address: &str, path: &str, entry: &Entry, tray: &Tray, menus: Menus) -> A
                 .items_center()
                 .opacity(if entry.disabled { 0.4 } else { 1.0 })
                 .hover(|s| s.bg(theme::colors::HOVER))
+                // A menu row moves with the keys: its focus must show,
+                // as the bar's buttons' does.
+                .focus_visible(|s| s.border_1().border_color(theme::colors::FOCUS))
                 .on_press(move || {
                     if entry.disabled {
                         return;
