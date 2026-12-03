@@ -4,7 +4,7 @@
 use nsh_base::{EmojiEntry, EmojiGroupId, EmojiPickerEvent, EmojiSkinTone, emoji_picker};
 use nsh_core::{
     desktop::{Display, WindowKind},
-    element::{AnyElement, SharedString, desktop::window as window_el},
+    element::{AnyElement, SharedString, desktop::window as window_el, dynamic},
     prelude::*,
 };
 use nsh_osk::Osk;
@@ -90,7 +90,7 @@ pub(crate) fn picker_window(
         .default_size(size(px(width), px(height)))
         .attributes(crate::modules::tray::menu_layer())
         .open(move || opened.get() == Some(index))
-        .content(move || panel(shown, osk.clone(), side.get(), locale.get(), recent))
+        .content(move || panel(shown, osk.clone(), side.get(), locale.get(), recent, index))
         .into_element()
 }
 
@@ -102,6 +102,7 @@ fn panel(
     side: Side,
     locale: Locale,
     recent: Signal<Vec<SharedString>>,
+    index: usize,
 ) -> impl IntoElement {
     let close = shown;
     let mut card = view()
@@ -122,11 +123,33 @@ fn panel(
         Side::Right => card.right(px(theme::HEIGHT)).bottom(px(INSET)),
         Side::Bottom => card.bottom(px(theme::HEIGHT)).right(px(INSET)),
     };
-    view()
-        .w_full()
-        .h_full()
-        .child(view().w_full().h_full().on_press(move || close.set(None)))
-        .child(card)
+    // Nothing mounts while the picker is away: a closed window's views
+    // keep their place in the pick tree, and the full-screen scrim left
+    // mounted would take the screen's presses forever.
+    dynamic(move || {
+        if shown.get() != Some(index) {
+            return None;
+        }
+        let card = card.clone();
+        let close = close.clone();
+        Some(
+            view()
+                .w_full()
+                .h_full()
+                // The wash keeps the window's first frame painting
+                // something: a first frame with nothing to paint never
+                // commits, and the window never maps.
+                .child(
+                    view()
+                        .w_full()
+                        .h_full()
+                        .bg(theme::bar(0.02))
+                        .on_press(move || close.set(None)),
+                )
+                .child(card)
+                .into_element(),
+        )
+    })
 }
 
 /// The picker itself, one group at a time under its tab: the emoji of
@@ -172,6 +195,7 @@ fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl I
         .header(tabs)
         .on_select(move |event: &EmojiPickerEvent| {
             if let EmojiPickerEvent::Select(emoji, base, _tone, _label) = event {
+                log::info!("TEMP the picker picked {emoji} of {base}");
                 wire.type_text(emoji);
                 recents.update(|recent| {
                     recent.retain(|kept| kept != base);

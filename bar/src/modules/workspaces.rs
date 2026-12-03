@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use nsh_core::{
     desktop::{Display, WindowKind},
-    element::{AnyElement, MouseEvent, SharedString, dynamic, spawn, timer},
+    element::{AnyElement, MouseEvent, SharedString, dynamic, effect, spawn, timer},
     prelude::*,
 };
 use nsh_hyprland::{Client, Hyprland, Workspace};
@@ -199,18 +199,14 @@ pub(crate) fn popup_window(
     let height = display.bounds.size.height.0;
     let (opened, placed, placed_side) = (showing.clone(), showing, side);
 
-    nsh_core::element::desktop::window()
-        .id(format!("ws-{index}"))
-        .kind(WindowKind::Panel)
-        .display(display.id)
-        .default_size(nsh_core::geometry::size(px(width), px(height)))
-        .attributes(crate::modules::tray::menu_layer())
-        .open(move || opened.get().is_some_and(|(screen, _)| screen == index))
-        .content(move || {
-            // The card puts itself away a moment after it shows. A
-            // spawned task outlives whichever run of the content armed
-            // it, unlike a timeout, which dies with its owner.
-            {
+    // The card puts itself away a moment after it shows. The effect
+    // arms the task whenever the card shows, whether or not the window
+    // ever got to render: a card that never closes would keep its
+    // views in the pick tree and take the strip's hover forever.
+    effect({
+        let placed = placed.clone();
+        move || {
+            if matches!(placed.get(), Some((screen, _)) if screen == index) {
                 let placed = placed.clone();
                 spawn(async move {
                     timer(Duration::from_secs(2)).await;
@@ -219,37 +215,62 @@ pub(crate) fn popup_window(
                     }
                 });
             }
+        }
+    });
+
+    nsh_core::element::desktop::window()
+        .id(format!("ws-{index}"))
+        .kind(WindowKind::Panel)
+        .display(display.id)
+        .default_size(nsh_core::geometry::size(px(width), px(height)))
+        .attributes(crate::modules::tray::menu_layer())
+        .open(move || opened.get().is_some_and(|(screen, _)| screen == index))
+        .content(move || {
+            // Nothing mounts while the card is away: a closed window's
+            // views keep their place in the pick tree, and its scrim
+            // would take the screen's presses forever.
+            let hypr = hypr.clone();
             let scrim = placed.clone();
-            view()
-                .w_full()
-                .h_full()
-                .child(view().w_full().h_full().on_press(move || scrim.set(None)))
-                .child(dynamic({
-                    // The content runs per open; the card's dynamic can
-                    // only borrow, so it takes its own copy.
-                    let hypr = hypr.clone();
-                    move || {
-                        let (_, id) = placed.get()?;
-                        let hypr = hypr.clone();
-                        let rows = hypr.clients().with(|all| {
-                            let mut mine: Vec<&Client> = all
-                                .iter()
-                                .filter(|c| c.workspace.id == id && c.is_on_screen())
-                                .collect();
-                            mine.sort_by(|a, b| a.title.cmp(&b.title));
-                            mine.into_iter()
-                                .map(|client| chip(hypr.clone(), client))
-                                .collect::<Vec<_>>()
-                        });
-                        let card = view().absolute().child(card(rows, id, placed_side.get()));
-                        Some(match placed_side.get() {
-                            Side::Top => card.top(px(theme::HEIGHT)).left(px(INSET)),
-                            Side::Left => card.left(px(theme::HEIGHT)).top(px(INSET)),
-                            Side::Right => card.right(px(theme::HEIGHT)).top(px(INSET)),
-                            Side::Bottom => card.bottom(px(theme::HEIGHT)).left(px(INSET)),
-                        })
-                    }
-                }))
+            dynamic(move || {
+                if !matches!(placed.get(), Some((screen, _)) if screen == index) {
+                    return None;
+                }
+                let scrim = scrim.clone();
+                Some(
+                    view()
+                        .w_full()
+                        .h_full()
+                        .child(view().w_full().h_full().on_press(move || scrim.set(None)))
+                        .child(dynamic({
+                            // The content runs per open; the card's dynamic can
+                            // only borrow, so it takes its own copy.
+                            let hypr = hypr.clone();
+                            move || {
+                                let (_, id) = placed.get()?;
+                                let hypr = hypr.clone();
+                                let rows = hypr.clients().with(|all| {
+                                    let mut mine: Vec<&Client> = all
+                                        .iter()
+                                        .filter(|c| c.workspace.id == id && c.is_on_screen())
+                                        .collect();
+                                    mine.sort_by(|a, b| a.title.cmp(&b.title));
+                                    mine.into_iter()
+                                        .map(|client| chip(hypr.clone(), client))
+                                        .collect::<Vec<_>>()
+                                });
+                                let card =
+                                    view().absolute().child(card(rows, id, placed_side.get()));
+                                Some(match placed_side.get() {
+                                    Side::Top => card.top(px(theme::HEIGHT)).left(px(INSET)),
+                                    Side::Left => card.left(px(theme::HEIGHT)).top(px(INSET)),
+                                    Side::Right => card.right(px(theme::HEIGHT)).top(px(INSET)),
+                                    Side::Bottom => card.bottom(px(theme::HEIGHT)).left(px(INSET)),
+                                })
+                            }
+                        }))
+                        .into_element(),
+                )
+            })
         })
         .into_element()
 }

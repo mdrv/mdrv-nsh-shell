@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::Datelike;
 use nsh_core::{
     desktop::{Display, WindowKind},
-    element::{AnyElement, SharedString, spawn, timer},
+    element::{AnyElement, SharedString, effect, spawn, timer},
     prelude::*,
 };
 use nsh_osk::Osk;
@@ -253,6 +253,25 @@ pub(crate) fn preview_window(
     // same root, the same scrim, the card inside a dynamic like the menu
     // panel is. Pressing the card opens the calendar; pressing the scrim
     // puts the card away.
+    // The card puts itself away a moment after it shows, unless its
+    // press already turned it into the calendar. The effect arms the
+    // task whenever the date shows, whether or not the window ever got
+    // to render: a card that never closes would sit over the clock and
+    // take its hover forever.
+    effect({
+        let placed = placed.clone();
+        move || {
+            if matches!(placed.get(), Some((screen, Popup::Date)) if screen == index) {
+                let placed = placed.clone();
+                spawn(async move {
+                    timer(Duration::from_secs(2)).await;
+                    if matches!(placed.get(), Some((screen, Popup::Date)) if screen == index) {
+                        placed.set(None);
+                    }
+                });
+            }
+        }
+    });
     nsh_core::element::desktop::window()
         .id(format!("date-{index}"))
         .kind(WindowKind::Panel)
@@ -265,45 +284,61 @@ pub(crate) fn preview_window(
                 .is_some_and(|(screen, popup)| screen == index && matches!(popup, Popup::Date))
         })
         .content(move || {
-            // The card puts itself away a moment after it shows, unless
-            // its press already turned it into the calendar. A spawned
-            // task outlives whichever run of the content armed it.
-            {
-                let placed = placed.clone();
-                spawn(async move {
-                    timer(Duration::from_secs(2)).await;
-                    if matches!(placed.get(), Some((screen, Popup::Date)) if screen == index) {
-                        placed.set(None);
-                    }
-                });
-            }
             let scrim = placed.clone();
-            view()
-                .w_full()
-                .h_full()
-                .child(view().w_full().h_full().on_press(move || scrim.set(None)))
-                .child(dynamic(move || {
-                    let card = view().absolute().child(
-                        view()
-                            .w(px(280.0))
-                            .h(px(64.0))
-                            .on_press({
-                                let placed = placed.clone();
-                                move || {
-                                    if let Some((screen, Popup::Date)) = placed.get() {
-                                        placed.set(Some((screen, Popup::Calendar)));
-                                    }
+            // Nothing mounts while the date is away: a closed window's
+            // views keep their place in the pick tree, and a full-screen
+            // scrim left mounted would take the clock's hover forever.
+            dynamic(move || {
+                if !matches!(placed.get(), Some((screen, Popup::Date)) if screen == index) {
+                    return None;
+                }
+                let scrim = scrim.clone();
+                Some(
+                    view()
+                        .w_full()
+                        .h_full()
+                        // A wash over the whole screen: a first frame with
+                        // nothing to paint never commits, and the window
+                        // never maps. Two percent is imperceptible; the
+                        // calendar and the emoji picker carry the same.
+                        .child(
+                            view()
+                                .w_full()
+                                .h_full()
+                                .bg(theme::bar(0.02))
+                                .on_press(move || scrim.set(None)),
+                        )
+                        .child({
+                            let card = view().absolute().child(
+                                view()
+                                    .w(px(280.0))
+                                    .h(px(64.0))
+                                    .on_press({
+                                        let placed = placed.clone();
+                                        move || {
+                                            if let Some((screen, Popup::Date)) = placed.get() {
+                                                placed.set(Some((screen, Popup::Calendar)));
+                                            }
+                                        }
+                                    })
+                                    .child(date_card(cards_locale)),
+                            );
+                            match placed_side.get() {
+                                Side::Top => card.top(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
+                                Side::Left => {
+                                    card.left(px(theme::HEIGHT)).bottom(px(theme::HEIGHT))
                                 }
-                            })
-                            .child(date_card(cards_locale)),
-                    );
-                    Some(match placed_side.get() {
-                        Side::Top => card.top(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
-                        Side::Left => card.left(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
-                        Side::Right => card.right(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
-                        Side::Bottom => card.bottom(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
-                    })
-                }))
+                                Side::Right => {
+                                    card.right(px(theme::HEIGHT)).bottom(px(theme::HEIGHT))
+                                }
+                                Side::Bottom => {
+                                    card.bottom(px(theme::HEIGHT)).right(px(CLOCK_INSET))
+                                }
+                            }
+                        })
+                        .into_element(),
+                )
+            })
         })
         .into_element()
 }
@@ -338,15 +373,32 @@ pub(crate) fn calendar_window(
                 let placed = placed.clone();
                 move || placed.set(None)
             };
-            let (card, scrim) = (
-                card_at(placed_side.get(), calendar_card(placed_month, cards_locale)),
-                view()
-                    .w_full()
-                    .h_full()
-                    .bg(theme::bar(0.02))
-                    .on_press(close),
-            );
-            view().w_full().h_full().child(scrim).child(card)
+            // Nothing mounts while the calendar is away, for the same
+            // reason the date's window mounts nothing: a closed window's
+            // scrim would take the screen's presses forever.
+            dynamic(move || {
+                if !matches!(placed.get(), Some((screen, Popup::Calendar)) if screen == index) {
+                    return None;
+                }
+                let close = close.clone();
+                Some(
+                    view()
+                        .w_full()
+                        .h_full()
+                        .child(
+                            view()
+                                .w_full()
+                                .h_full()
+                                .bg(theme::bar(0.02))
+                                .on_press(close),
+                        )
+                        .child(card_at(
+                            placed_side.get(),
+                            calendar_card(placed_month, cards_locale),
+                        ))
+                        .into_element(),
+                )
+            })
         })
         .into_element()
 }
