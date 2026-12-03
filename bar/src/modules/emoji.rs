@@ -63,7 +63,7 @@ pub(crate) fn toggle(shown: Signal<Option<usize>>, vertical: bool, on_screen: us
                 open.set(Some(on_screen));
             }
         })
-        .child(ui::text::label(EMOJI, theme::colors::TEXT))
+        .child(ui::text::icon(EMOJI, theme::colors::TEXT))
         .into_element()
 }
 

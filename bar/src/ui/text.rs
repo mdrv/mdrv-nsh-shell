@@ -20,6 +20,24 @@ pub(crate) fn label(
         .into_element()
 }
 
+/// One icon glyph of the strip's buttons. A glyph's ink runs wider
+/// than the width its advance measures, and the painter cuts the
+/// overflow: the box takes a width of its own so the ink fits, and
+/// the line centers in it.
+pub(crate) fn icon(
+    content: impl IntoReactive<SharedString>,
+    color: impl IntoReactive<AdaptiveColor>,
+) -> AnyElement {
+    text(content)
+        .font_family(theme::FONT)
+        .text_size(px(theme::TEXT))
+        .number_of_lines(1)
+        .min_w(px(20.0))
+        .text_center()
+        .text_color(color)
+        .into_element()
+}
+
 /// One line of the strip's text, ending in an ellipsis where it is cut.
 pub(crate) fn ellipsis(
     content: impl IntoReactive<SharedString>,

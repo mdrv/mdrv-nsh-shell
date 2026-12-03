@@ -27,6 +27,6 @@ pub(crate) fn toggle(osk: Osk, vertical: bool) -> AnyElement {
         })
         .selected(move || pressed.shown().get())
         .on_press(move || osk.toggle())
-        .child(ui::text::label(KEYBOARD, theme::colors::TEXT))
+        .child(ui::text::icon(KEYBOARD, theme::colors::TEXT))
         .into_element()
 }
