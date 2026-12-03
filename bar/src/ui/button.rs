@@ -37,6 +37,13 @@ pub(crate) enum BarButtonEvent {
 #[component]
 pub(crate) fn BarButton(props: BarButtonProps, cx: Scope<BarButtonEvent>) -> impl IntoElement {
     let scale = animated_value(1.0);
+    // The pointer's wash listens for itself: a `hover:` style's
+    // tracking belongs to a view's classes, and a builder refinement
+    // alone is nothing the platform's hover ever hears. The wash sits
+    // under the label, and a hover it hears is what a tooltip's
+    // trigger needs too.
+    let hovered = signal(false);
+    let (wash, enter, leave) = (hovered, hovered, hovered);
     let button = nsh_base::button()
         .disabled(props.disabled)
         .selected(props.selected)
@@ -58,7 +65,6 @@ pub(crate) fn BarButton(props: BarButtonProps, cx: Scope<BarButtonEvent>) -> imp
         .gap(px(theme::GAP))
         .transition_colors()
         .duration(theme::motion::INSTANT.duration_ms)
-        .hover(|s| s.bg(theme::colors::HOVER))
         .active(|s| s.bg(theme::colors::ACTIVE))
         .focus_visible(|s| s.border_1().border_color(theme::colors::FOCUS))
         .disabled_style(|s| s.opacity(0.4))
@@ -70,6 +76,25 @@ pub(crate) fn BarButton(props: BarButtonProps, cx: Scope<BarButtonEvent>) -> imp
         .on_press_up(move || {
             scale.spring(1.0, theme::motion::PRESS);
         })
+        .child(
+            view()
+                .absolute()
+                .top(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .rounded(px(theme::RADIUS))
+                .bg(move || {
+                    if wash.get() {
+                        theme::colors::HOVER
+                    } else {
+                        theme::colors::CLEAR
+                    }
+                })
+                .into_element(),
+        )
         .child(props.children)
+        .on_mouse_enter(move |_: &MouseEvent| enter.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| leave.set(false))
         .into_element()
 }

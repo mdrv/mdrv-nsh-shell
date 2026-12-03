@@ -1,7 +1,7 @@
 //! The emoji picker: a layer window over the strip with a tab per group
 //! of the emoji and that group's grid; a pick types what it chose.
 
-use nsh_base::{EmojiEntry, EmojiGroupId, EmojiPickerEvent, EmojiSkinTone, emoji_picker};
+use nsh_base::{EmojiEntry, EmojiGroupId, EmojiPickerEvent, EmojiSkinTone, emoji_picker, tooltip};
 use nsh_core::{
     desktop::{Display, WindowKind},
     element::{AnyElement, SharedString, desktop::window as window_el, dynamic},
@@ -121,6 +121,7 @@ pub(crate) fn toggle(shown: Signal<Option<usize>>, vertical: bool, on_screen: us
         .vertical(vertical)
         .selected(move || open.get() == Some(on_screen))
         .accessibility_label("Emoji")
+        .tooltip(tooltip().child(ui::text::tip("Emoji")))
         .on_press(move || {
             if open.get() == Some(on_screen) {
                 open.set(None);

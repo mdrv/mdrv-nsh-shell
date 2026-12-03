@@ -1,5 +1,6 @@
 //! The way to show the on-screen keyboard from the strip.
 
+use nsh_base::tooltip;
 use nsh_core::{
     element::{AnyElement, SharedString},
     prelude::*,
@@ -26,6 +27,7 @@ pub(crate) fn toggle(osk: Osk, vertical: bool) -> AnyElement {
             }))
         })
         .selected(move || pressed.shown().get())
+        .tooltip(tooltip().child(ui::text::tip("Keyboard")))
         .on_press(move || osk.toggle())
         .child(ui::text::icon(KEYBOARD, theme::colors::TEXT))
         .into_element()

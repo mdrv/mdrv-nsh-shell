@@ -38,6 +38,28 @@ pub(crate) fn icon(
         .into_element()
 }
 
+/// The bubble a hover reads: an icon-only button's name, as a
+/// tooltip's content (`.tooltip(ui::text::tip("Reboot"))`).
+pub(crate) fn tip(label: &'static str) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(theme::RADIUS))
+        .bg(theme::colors::SURFACE)
+        .border_1()
+        .border_color(theme::colors::BORDER)
+        .child(
+            text(label)
+                .font_family(theme::FONT)
+                .text_size(px(theme::TEXT))
+                .number_of_lines(1)
+                .text_color(theme::colors::TEXT),
+        )
+        .into_element()
+}
+
 /// One line of the strip's text, ending in an ellipsis where it is cut.
 pub(crate) fn ellipsis(
     content: impl IntoReactive<SharedString>,

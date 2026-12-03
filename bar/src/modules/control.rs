@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use nsh_audio::Audio;
+use nsh_base::tooltip;
 use nsh_core::{
     desktop::WindowKind,
     element::{AnyElement, SharedString, desktop::window as window_el, dynamic},
@@ -35,6 +36,7 @@ pub(crate) fn toggle(shown: Signal<Option<usize>>, vertical: bool, on_screen: us
         .vertical(vertical)
         .selected(move || open.get() == Some(on_screen))
         .accessibility_label("Controls")
+        .tooltip(tooltip().child(ui_text::tip("Controls")))
         .on_press(move || {
             if open.get() == Some(on_screen) {
                 open.set(None);
@@ -317,6 +319,7 @@ fn power_button(
     bar_button()
         .selected(is_armed)
         .accessibility_label(label)
+        .tooltip(tooltip().child(ui_text::tip(label)))
         .on_press(arm)
         .child(ui_text::icon(glyph, theme::colors::TEXT))
         .into_element()
