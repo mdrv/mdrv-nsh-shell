@@ -20,6 +20,10 @@ use wayland_client::{
         wl_seat::WlSeat,
     },
 };
+use wayland_protocols_misc::zwp_input_method_v2::client::{
+    zwp_input_method_manager_v2::{Event as ManagerEvent, ZwpInputMethodManagerV2},
+    zwp_input_method_v2::{Event as MethodEvent, ZwpInputMethodV2},
+};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1::{Event as Manager, ZwpVirtualKeyboardManagerV1},
     zwp_virtual_keyboard_v1::{Event as Keyboard, ZwpVirtualKeyboardV1},
@@ -49,6 +53,8 @@ struct Virtual {
     keymap: Arc<Keymap>,
     /// The masks the keyboard's latches hold now, as `modifiers` takes them.
     masks: u32,
+    /// The input method, when the compositor offers the protocol.
+    im: Option<ZwpInputMethodV2>,
 }
 
 impl Virtual {
@@ -61,7 +67,11 @@ impl Virtual {
             Connection::connect_to_env().map_err(|error| Error::Wayland(error.to_string()))?;
         let (globals, mut queue) = registry_queue_init::<Client>(&connection)
             .map_err(|error| Error::Wayland(error.to_string()))?;
-        let mut client = Client;
+        let mut client = Client {
+            im_pending: false,
+            im_active: false,
+            im_dones: 0,
+        };
         queue
             .roundtrip(&mut client)
             .map_err(|error| Error::Wayland(error.to_string()))?;
@@ -83,6 +93,22 @@ impl Virtual {
             .bind::<WlSeat, _, _>(&handle, 1..=1, ())
             .map_err(refused)?;
         let keyboard = manager.create_virtual_keyboard(&seat, &handle, ());
+        // The input method types what no keymap holds. The compositor
+        // without the protocol leaves the keys of the keyboard the only
+        // path, as a seat without text inputs leaves the method idle.
+        let im = (|| {
+            let name = ZwpInputMethodManagerV2::interface().name;
+            let offered = globals
+                .contents()
+                .with_list(|list| list.iter().any(|global| global.interface == name));
+            if !offered {
+                return None;
+            }
+            let manager = globals
+                .bind::<ZwpInputMethodManagerV2, _, _>(&handle, 1..=1, ())
+                .ok()?;
+            Some(manager.get_input_method(&seat, &handle, ()))
+        })();
         let mut device = Self {
             connection,
             queue,
@@ -90,6 +116,7 @@ impl Virtual {
             keyboard,
             keymap: Arc::clone(&keymap),
             masks: 0,
+            im,
         };
         device.send_keymap(&keymap)?;
         device.roundtrip()?;
@@ -134,6 +161,16 @@ impl Virtual {
                     self.keymap = Arc::clone(keymap);
                     self.send_keymap(keymap)?;
                 }
+                KeyboardEvent::Text(text) => {
+                    // The method inactive swallows the string by the
+                    // protocol's serial rule, and the hand that chose it
+                    // has the keys as its way back; nothing is asked here.
+                    let Some(im) = &self.im else {
+                        continue;
+                    };
+                    im.commit_string(text.to_owned());
+                    im.commit(self.client.im_dones);
+                }
             }
         }
         self.roundtrip()
@@ -151,13 +188,23 @@ impl Virtual {
 
 impl Drop for Virtual {
     fn drop(&mut self) {
+        if let Some(im) = &self.im {
+            im.destroy();
+        }
         self.keyboard.destroy();
         let _ = self.connection.flush();
     }
 }
 
-/// The keyboard's state on the connection: nothing to keep.
-struct Client;
+/// The keyboard's state on the connection: what the input method said.
+struct Client {
+    /// What activate and deactivate last said, waiting for done.
+    im_pending: bool,
+    /// What done applied so far.
+    im_active: bool,
+    /// The done events so far: the serial a commit names.
+    im_dones: u32,
+}
 
 impl Dispatch<WlRegistry, GlobalListContents> for Client {
     fn event(
@@ -180,6 +227,46 @@ impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+impl Dispatch<ZwpInputMethodManagerV2, ()> for Client {
+    fn event(
+        _: &mut Self,
+        _: &ZwpInputMethodManagerV2,
+        _: ManagerEvent,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpInputMethodV2, ()> for Client {
+    fn event(
+        state: &mut Self,
+        _: &ZwpInputMethodV2,
+        event: MethodEvent,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            MethodEvent::Activate => state.im_pending = true,
+            MethodEvent::Deactivate => state.im_pending = false,
+            MethodEvent::Done => {
+                state.im_active = state.im_pending;
+                state.im_dones += 1;
+            }
+            MethodEvent::Unavailable => {
+                // Another method holds the seat, or the seat is gone:
+                // the method is inert from here on.
+                state.im_pending = false;
+                state.im_active = false;
+                state.im_dones = 0;
+            }
+            _ => {}
+        }
     }
 }
 
@@ -215,12 +302,25 @@ pub(crate) fn run(
     stop: Stop,
 ) {
     let mut backoff = Backoff::new(BACKOFF_START, BACKOFF_MAX);
+    // What a grow left behind: the keys that follow its keymap travel on
+    // the device born with that map.
+    let mut replay: Option<Vec<KeyboardEvent>> = None;
+    let mut regrown = false;
     while !stop.stopped() {
         let held = Instant::now();
         match Virtual::connect(Arc::clone(&keymap)) {
             Ok(mut keyboard) => {
                 updates.send(Update::Connected);
-                let lost = loop {
+                let mut im_active = false;
+                let lost: Option<Option<Error>> = loop {
+                    if let Some(events) = replay.take() {
+                        // The grow's keys belong to the fresh device, born
+                        // already carrying the new map.
+                        if let Err(error) = keyboard.apply(&events) {
+                            break Some(Some(error));
+                        }
+                        continue;
+                    }
                     match inbox.recv_timeout(TICK) {
                         Ok(events) => {
                             for event in &events {
@@ -228,27 +328,60 @@ pub(crate) fn run(
                                     keymap = Arc::clone(grown);
                                 }
                             }
+                            // A keymap that changes on a device alive raced
+                            // the seat's readers: the compositor tells its
+                            // clients the device's first map only, so every
+                            // key of a later growth lands as a symbol the
+                            // client cannot say. A device born with the map
+                            // has it told whole, every time: the grow remakes
+                            // the keyboard, and this batch's keys follow on
+                            // the fresh one.
+                            if let Some(index) = events
+                                .iter()
+                                .position(|event| matches!(event, KeyboardEvent::Keymap(_)))
+                            {
+                                let (head, tail) = events.split_at(index + 1);
+                                // What came before still speaks the old map's
+                                // language; the rest travels.
+                                let _ = keyboard.apply(head);
+                                replay = Some(tail.to_vec());
+                                regrown = true;
+                                break None;
+                            }
                             if let Err(error) = keyboard.apply(&events) {
-                                break Some(error);
+                                break Some(Some(error));
+                            }
+                            // The method's activation rides on the client's
+                            // text input: the hand that picks an emoji wants
+                            // to know which of its two paths is live.
+                            if keyboard.client.im_active != im_active {
+                                im_active = keyboard.client.im_active;
+                                updates.send(Update::ImActive(im_active));
                             }
                         }
                         Err(RecvTimeoutError::Timeout) => {
                             if stop.stopped() {
-                                break None;
+                                break Some(None);
                             }
                             if let Err(error) = keyboard.roundtrip() {
-                                break Some(error);
+                                break Some(Some(error));
                             }
                         }
                         // The keyboard is gone: nothing more will come.
-                        Err(RecvTimeoutError::Disconnected) => break None,
+                        Err(RecvTimeoutError::Disconnected) => break Some(None),
                     }
                 };
-                if let Some(error) = lost {
+                if let Some(error) = lost.flatten() {
                     log::warn!("osk: the compositor: {error}; coming back");
                 }
             }
             Err(error) => log::warn!("osk: {error}; coming back"),
+        }
+        // The remake is not a loss: the seat keeps its client and the
+        // wire keeps its words. Nothing of what comes next is stale.
+        if regrown {
+            regrown = false;
+            continue;
         }
         updates.send(Update::Gone);
         if held.elapsed() >= Duration::from_secs(1) {

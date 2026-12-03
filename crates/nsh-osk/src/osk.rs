@@ -39,6 +39,8 @@ pub(crate) enum Update {
     Connected,
     /// The compositor is gone; the thread comes back on its own.
     Gone,
+    /// The input method took, or lost, the seat's text input.
+    ImActive(bool),
 }
 
 /// The keyboard's signals, as the app reads them.
@@ -51,6 +53,9 @@ struct Ui {
     connected: Signal<bool>,
 }
 
+/// The picks a rebuilt map keeps: what the hand has been asking for.
+const RECENT_KEEP: usize = 8;
+
 /// The on-screen keyboard.
 pub struct Osk {
     inner: Rc<Inner>,
@@ -62,6 +67,8 @@ struct Inner {
     ui: Ui,
     input: Rc<RefCell<Input>>,
     wire: Rc<RefCell<Box<dyn Wire>>>,
+    im: Arc<AtomicBool>,
+    recent: RefCell<Vec<char>>,
     _ticker: Spawned<()>,
     _task: Option<Spawned<()>>,
 }
@@ -94,6 +101,7 @@ impl Osk {
         let (updates, receiver) = nsh_service::channel();
         let (sender, inbox) = std::sync::mpsc::channel();
         let connected = Arc::new(AtomicBool::new(false));
+        let im = Arc::new(AtomicBool::new(false));
         // The keyboard's hand reads the keymap for its keycodes, as the thread does.
         let hand_keymap = Arc::clone(&keymap);
         let stop = nsh_service::Stop::spawn("nsh-osk", move |stop| {
@@ -106,10 +114,14 @@ impl Osk {
             connected: signal(false),
         };
         let apply_ui = ui.clone();
+        let apply_im = Arc::clone(&im);
         let task = spawn(Deliver {
             receiver,
             apply: Rc::new(move |update| {
-                apply_ui.connected.set(matches!(update, Update::Connected))
+                apply_ui.connected.set(matches!(update, Update::Connected));
+                if let Update::ImActive(active) = update {
+                    apply_im.store(active, Ordering::Relaxed);
+                }
             }),
             stop,
         });
@@ -119,6 +131,7 @@ impl Osk {
             ui,
             hand_keymap,
             Rc::new(RefCell::new(Box::new(wire) as Box<dyn Wire>)),
+            Arc::clone(&im),
             Some(task),
         ))
     }
@@ -128,9 +141,11 @@ impl Osk {
         ui: Ui,
         keymap: Arc<Keymap>,
         wire: Rc<RefCell<Box<dyn Wire>>>,
+        im: Arc<AtomicBool>,
         task: Option<Spawned<()>>,
     ) -> Self {
         let input = Rc::new(RefCell::new(Input::new(Arc::clone(&keymap))));
+        let recent = RefCell::new(Vec::new());
         let ticker = {
             let (input, wire) = (Rc::clone(&input), Rc::clone(&wire));
             set_interval(REPEAT_EVERY, move || {
@@ -145,6 +160,8 @@ impl Osk {
                 ui,
                 input,
                 wire,
+                im,
+                recent,
                 _ticker: ticker,
                 _task: task,
             }),
@@ -262,31 +279,98 @@ impl Osk {
             .chars()
             .filter(|character| !has(*character) && !lower_of(*character).is_some_and(has))
             .collect();
-        if !missing.is_empty() {
-            // The borrow ends before the match: a match keeps its
-            // scrutinee's borrow to its end, and the arm borrows again.
-            let grown = self.inner.keymap.borrow().extended(&missing);
-            match grown {
-                Ok(keymap) => {
-                    let keymap = Arc::new(keymap);
-                    *self.inner.keymap.borrow_mut() = Arc::clone(&keymap);
-                    self.inner
-                        .input
-                        .borrow_mut()
-                        .set_keymap(Arc::clone(&keymap));
-                    send(&self.inner.wire, &[Event::Keymap(keymap)]);
-                }
-                Err(error) => {
-                    log::warn!("osk: {error}; characters the keymap misses are left out")
-                }
-            }
-        }
+        self.grow_keymap(&missing);
         for character in text.chars() {
-            match lower_of(character).filter(|lower| has(*lower)) {
+            // The map's own key wins: a character a growth has added
+            // (the picker's set) is a plain key, the shift is for a
+            // capital the map only carries lower.
+            match lower_of(character).filter(|lower| has(*lower) && !has(character)) {
                 Some(lower) => self.type_shifted(lower),
                 None => self.press(Output::Char(character)),
             }
         }
+    }
+
+    /// Hand a string of text to the focused client's text input through
+    /// the input method, as a phone's keyboard hands over what it chose.
+    /// What the input method is away, the keymap's keys carry instead.
+    ///
+    /// This is the way of the characters the keymap can never hold: a
+    /// keymap grown while its key is on the way raced the seat's
+    /// readers, and Hyprland told them the first growth's map only —
+    /// every key of a later growth was lost.
+    pub fn commit_text(&self, text: &str) {
+        if self.inner.im.load(Ordering::Relaxed) {
+            send(&self.inner.wire, &[Event::Text(text.to_owned())]);
+        } else {
+            self.type_text(text);
+        }
+    }
+
+    /// Add characters to the keymap and tell the seat, without typing
+    /// any of them. A picker grows its whole set as it opens, so a pick
+    /// is a plain key of a map the clients have held since: a keymap
+    /// that grows while its key is on the way raced the seat's readers,
+    /// and Hyprland told them the first growth's map only — every key
+    /// of a later growth was lost.
+    pub fn grow_keymap(&self, characters: &[char]) {
+        let missing: Vec<char> = characters
+            .iter()
+            .copied()
+            .filter(|character| !self.inner.keymap.borrow().has(&Output::Char(*character)))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        // The borrow ends before the match: a match keeps its
+        // scrutinee's borrow to its end, and the arm borrows again.
+        let grown = self.inner.keymap.borrow().extended(&missing);
+        match grown {
+            Ok(keymap) => {
+                let keymap = Arc::new(keymap);
+                *self.inner.keymap.borrow_mut() = Arc::clone(&keymap);
+                self.inner
+                    .input
+                    .borrow_mut()
+                    .set_keymap(Arc::clone(&keymap));
+                send(&self.inner.wire, &[Event::Keymap(keymap)]);
+                self.remember(&missing);
+            }
+            Err(_) => {
+                // The map is full: rebuild it around what the hand picks
+                // now, keeping the picks it still says. What it dropped
+                // comes back the next time it is asked for.
+                let mut keep: Vec<char> = missing.clone();
+                keep.extend(self.inner.recent.borrow().iter().copied());
+                keep.truncate(RECENT_KEEP);
+                match Keymap::new(&self.inner.layout).and_then(|fresh| fresh.extended(&keep)) {
+                    Ok(keymap) => {
+                        let keymap = Arc::new(keymap);
+                        *self.inner.keymap.borrow_mut() = Arc::clone(&keymap);
+                        self.inner
+                            .input
+                            .borrow_mut()
+                            .set_keymap(Arc::clone(&keymap));
+                        send(&self.inner.wire, &[Event::Keymap(keymap)]);
+                        *self.inner.recent.borrow_mut() = keep;
+                    }
+                    Err(error) => {
+                        log::warn!("osk: {error}; characters the keymap misses are left out")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The picks a map still says, the newest first: what a rebuilt
+    /// map keeps is what the hand has been asking for.
+    fn remember(&self, fresh: &[char]) {
+        let mut recent = self.inner.recent.borrow_mut();
+        for character in fresh.iter().rev() {
+            recent.retain(|kept| kept != character);
+            recent.insert(0, *character);
+        }
+        recent.truncate(RECENT_KEEP);
     }
 
     /// One character under a shift that ends with it: a capital the
@@ -299,6 +383,11 @@ impl Osk {
         };
         send(&self.inner.wire, &events);
         self.inner.ui.mods.set(self.inner.input.borrow().latched());
+    }
+
+    #[cfg(test)]
+    fn set_im_active(&self, active: bool) {
+        self.inner.im.store(active, Ordering::Relaxed);
     }
 }
 
@@ -408,7 +497,14 @@ pub mod testing {
             mods: signal(0),
             connected: signal(true),
         };
-        Osk::assembled(layout, ui, keymap, Rc::new(RefCell::new(wire)), None)
+        Osk::assembled(
+            layout,
+            ui,
+            keymap,
+            Rc::new(RefCell::new(wire)),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            None,
+        )
     }
 }
 
@@ -435,8 +531,19 @@ mod tests {
         let _ = HEARD.set(Arc::clone(&heard));
         let osk = Rc::new(over(Box::new(wire)));
         let (shown, page, mods) = (osk.shown(), osk.page(), osk.mods());
-        let keys: [Rc<Osk>; 7] = std::array::from_fn(|_| Rc::clone(&osk));
-        let [show, hide, a, shift_key, symbols, typing, capital] = keys;
+        let keys: [Rc<Osk>; 10] = std::array::from_fn(|_| Rc::clone(&osk));
+        let [
+            show,
+            hide,
+            a,
+            shift_key,
+            symbols,
+            typing,
+            capital,
+            learner,
+            committer,
+            flood,
+        ] = keys;
         let typed = signal(0);
         view()
             .flex_col()
@@ -467,6 +574,25 @@ mod tests {
             }))
             .child(view().child(text("Capital")).on_press(move || {
                 capital.type_text("D");
+                typed.set(typed.get_untracked() + 1);
+            }))
+            .child(view().child(text("Learn")).on_press(move || {
+                learner.grow_keymap(&['D']);
+                typed.set(typed.get_untracked() + 1);
+            }))
+            .child(view().child(text("Commit")).on_press(move || {
+                committer.set_im_active(true);
+                committer.commit_text("\u{1F6A8}");
+                typed.set(typed.get_untracked() + 1);
+            }))
+            .child(view().child(text("Flood")).on_press(move || {
+                let picks: Vec<char> = (0..170u32)
+                    .map(|index| char::from_u32(0x1F601 + index).expect("an emoji"))
+                    .collect();
+                for chunk in picks.chunks(20) {
+                    flood.grow_keymap(chunk);
+                }
+                flood.type_text("\u{1FAE0}");
                 typed.set(typed.get_untracked() + 1);
             }))
     }
@@ -595,6 +721,93 @@ mod tests {
             &heard()[before..],
             expected,
             "the capital is the lower key under a shift, no keymap grows"
+        );
+        // Growing the keymap ahead of a pick tells the seat once and
+        // types nothing; a type of a grown character is then a plain
+        // key, with no shift and no second keymap.
+        let before = heard().len();
+        app.press("Learn").unwrap();
+        app.wait_for_within("typed 4", WAIT).unwrap();
+        let learned = &heard()[before..];
+        assert_eq!(
+            learned.len(),
+            1,
+            "the growth tells the seat once and types nothing"
+        );
+        assert!(
+            matches!(learned[0], Event::Keymap(_)),
+            "the growth's word to the seat is the keymap"
+        );
+        let before = heard().len();
+        app.press("Capital").unwrap();
+        app.wait_for_within("typed 5", WAIT).unwrap();
+        // The probe's map grew the emoji, then the capital: the grown
+        // capital's code is the grown map's to say.
+        let big_d = crate::Keymap::new(&Layout::default())
+            .unwrap()
+            .extended(&['\u{1F600}'])
+            .unwrap()
+            .extended(&['D'])
+            .unwrap()
+            .code(&Output::Char('D'))
+            .unwrap()
+            .raw();
+        let expected: &[Event] = &[
+            Event::Key {
+                code: big_d,
+                down: true,
+            },
+            Event::Key {
+                code: big_d,
+                down: false,
+            },
+        ];
+        assert_eq!(
+            &heard()[before..],
+            expected,
+            "the grown capital is a plain key of the map, no shift, no keymap"
+        );
+        // The commit hands the whole string to the seat's client through
+        // the input method, outside the keymap: one word, no keys, no
+        // growth. The button arms the method, as the seat's activation
+        // would.
+        let before = heard().len();
+        app.press("Commit").unwrap();
+        app.wait_for_within("typed 6", WAIT).unwrap();
+        assert_eq!(
+            &heard()[before..],
+            &[Event::Text("\u{1F6A8}".to_owned())],
+            "the commit is one word of text, no keys and no keymap"
+        );
+        app.press("Commit").unwrap();
+        app.wait_for_within("typed 7", WAIT).unwrap();
+        assert_eq!(
+            &heard()[before + 1..],
+            &[Event::Text("\u{1F6A8}".to_owned())],
+            "a second commit is the same word, nothing else"
+        );
+        // The map is a keyboard's, not a font's: past its capacity it is
+        // rebuilt around what the hand picks now, keeping the picks it
+        // still says.
+        app.press("Flood").unwrap();
+        app.wait_for_within("typed 8", WAIT).unwrap();
+        let heard = heard();
+        let fresh = &heard[heard.len() - 3..];
+        let [
+            Event::Keymap(map),
+            Event::Key { down: true, .. },
+            Event::Key { down: false, .. },
+        ] = fresh
+        else {
+            panic!("the flood's last pick is a keymap and one key: {fresh:?}");
+        };
+        assert!(
+            map.has(&Output::Char('\u{1FAE0}')),
+            "the rebuilt map says the pick at hand"
+        );
+        assert!(
+            !map.has(&Output::Char('\u{1F601}')),
+            "the rebuilt map let the oldest pick go"
         );
     }
 }

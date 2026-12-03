@@ -195,8 +195,9 @@ fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl I
         .header(tabs)
         .on_select(move |event: &EmojiPickerEvent| {
             if let EmojiPickerEvent::Select(emoji, base, _tone, _label) = event {
-                log::info!("TEMP the picker picked {emoji} of {base}");
-                wire.type_text(emoji);
+                // A pick goes to the client's text input whole, as the
+                // input method hands it: what a keymap can never hold.
+                wire.commit_text(emoji);
                 recents.update(|recent| {
                     recent.retain(|kept| kept != base);
                     recent.insert(0, base.clone());

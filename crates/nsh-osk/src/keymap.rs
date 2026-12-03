@@ -249,9 +249,15 @@ fn source(outputs: &[Output], codes: &HashMap<Output, Keycode>) -> String {
     let mut text = String::from("xkb_keymap {\nxkb_keycodes {\n    minimum = 8;\n");
     text.push_str(&format!("    maximum = {LAST_KEYCODE};\n"));
     for (index, output) in outputs.iter().enumerate() {
-        if keysyms(output).is_some() {
-            text.push_str(&format!("    <K{index:03}> = {};\n", codes[output].raw()));
+        if keysyms(output).is_none() {
+            continue;
         }
+        // A growth past the keymap's capacity left the key unnumbered:
+        // the keymap omits it whole, as a key the map never carried.
+        let Some(code) = codes.get(output) else {
+            continue;
+        };
+        text.push_str(&format!("    <K{index:03}> = {};\n", code.raw()));
     }
     // A modifier needs a key of its own to exist in the keymap: the
     // four live under the layout's keys, a keycode each.
@@ -264,6 +270,9 @@ fn source(outputs: &[Output], codes: &HashMap<Output, Keycode>) -> String {
     text.push_str("xkb_compat { include \"complete\" };\n");
     text.push_str("xkb_symbols {\n");
     for (index, output) in outputs.iter().enumerate() {
+        if keysyms(output).is_none() || !codes.contains_key(output) {
+            continue;
+        }
         if let Some((names, _)) = keysyms(output) {
             text.push_str(&format!("    key <K{index:03}> {{ [ {names} ] }};\n"));
         }

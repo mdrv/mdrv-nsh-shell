@@ -26,6 +26,9 @@ pub enum Event {
     /// the map to read every later key with. The device tells the
     /// compositor the new text before any key of it.
     Keymap(std::sync::Arc<crate::keymap::Keymap>),
+    /// A string handed over whole, outside the keymap: the input
+    /// method's word to a client's text input.
+    Text(String),
 }
 
 /// Key events hold their keys by value; a grown keymap is the one identity.
@@ -35,6 +38,7 @@ impl PartialEq for Event {
             (Self::Key { code: a, down: x }, Self::Key { code: b, down: y }) => a == b && x == y,
             (Self::Mod(a, x), Self::Mod(b, y)) => a == b && x == y,
             (Self::Keymap(a), Self::Keymap(b)) => std::sync::Arc::ptr_eq(a, b),
+            (Self::Text(a), Self::Text(b)) => a == b,
             _ => false,
         }
     }
@@ -375,7 +379,7 @@ mod tests {
         fn code(&self) -> Option<u32> {
             match self {
                 Self::Key { code, .. } => Some(*code),
-                Self::Mod(..) | Self::Keymap(_) => None,
+                Self::Mod(..) | Self::Keymap(_) | Self::Text(_) => None,
             }
         }
     }
