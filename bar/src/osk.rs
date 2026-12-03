@@ -64,20 +64,6 @@ pub(crate) fn windows(
     locale: Signal<crate::config::Locale>,
 ) -> Vec<AnyElement> {
     let flick = signal(false);
-    // TEMP: commit emoji through the input method, fresh, fresh,
-    // three fresh ones in a row, for the client's input log;
-    // MDRV_BAR_EMOJI_6=1.
-    if std::env::var("MDRV_BAR_EMOJI_6").as_deref() == Ok("1") {
-        let say = osk.clone();
-        spawn(async move {
-            timer(std::time::Duration::from_secs(8)).await;
-            say.commit_text("\u{1F976}");
-            timer(std::time::Duration::from_secs(6)).await;
-            say.commit_text("\u{1F47B}");
-            timer(std::time::Duration::from_secs(6)).await;
-            say.commit_text("\u{1F438}");
-        });
-    }
     // The date key's element, which its formats anchor to.
     let date_ref = element_ref();
     let (kb_flick, fmt_flick) = (flick.clone(), flick);
