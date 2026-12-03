@@ -284,6 +284,7 @@ pub fn Bar() -> impl IntoElement {
     let bar_opacity = signal(config.bar);
     let keyboard_opacity = signal(config.keyboard);
     let locale = signal(config.locale);
+    let power_confirm = signal(config.power_confirm);
     // What the user wants, and whether the strip's window is up: the
     // strip slides out before its window goes.
     let shown = signal(true);
@@ -395,6 +396,7 @@ pub fn Bar() -> impl IntoElement {
                         bar_opacity.set(config.bar);
                         keyboard_opacity.set(config.keyboard);
                         locale.set(config.locale);
+                        power_confirm.set(config.power_confirm);
                         log::info!("the bar's settings: {}", config.describe());
                     }
                     Err(error) => log::error!("{error}; the bar keeps its settings"),
@@ -504,6 +506,7 @@ pub fn Bar() -> impl IntoElement {
                     display,
                     index,
                     side,
+                    power_confirm,
                 ));
                 windows
             })

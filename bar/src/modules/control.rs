@@ -56,6 +56,7 @@ pub(crate) fn window(
     display: &nsh_core::desktop::Display,
     index: usize,
     side: Signal<Side>,
+    confirm: Signal<bool>,
 ) -> AnyElement {
     let opened = shown;
     let width = display.bounds.size.width.0;
@@ -67,7 +68,7 @@ pub(crate) fn window(
         .default_size(size(px(width), px(height)))
         .attributes(crate::modules::menu_layer())
         .open(move || opened.get() == Some(index))
-        .content(move || panel(shown, audio.clone(), side.get(), index))
+        .content(move || panel(shown, audio.clone(), side.get(), index, confirm))
         .into_element()
 }
 
@@ -78,7 +79,11 @@ fn panel(
     audio: Option<Audio>,
     side: Side,
     index: usize,
+    confirm: Signal<bool>,
 ) -> impl IntoElement {
+    // The power word waiting for its confirmation, shared by the row's
+    // buttons and the confirm card over them.
+    let armed = signal(None::<&'static str>);
     let close = shown;
     // The screen's brightness, asked of the backlight while the card is
     // open. The ask rides a task of its own: the effect re-runs only on
@@ -142,7 +147,8 @@ fn panel(
     if let Some(audio) = audio {
         card = card.child(rule()).child(sinks(audio)).child(rule());
     }
-    card = card.child(power());
+    card = card.child(power(&armed, confirm));
+    card = card.child(confirms(&armed));
     let mut placed = card;
     placed = match side {
         Side::Top => placed.top(px(theme::HEIGHT)).right(px(theme::INSET)),
@@ -274,54 +280,143 @@ fn sink_row(audio: &Audio, sink: nsh_audio::Sink) -> Vec<AnyElement> {
     ]
 }
 
-/// The machine's power: sleep without asking, the others with a second
-/// press to be sure (the first turns the button red).
-fn power() -> AnyElement {
-    let armed = signal(None::<&'static str>);
+/// The machine's power: each button arms its word (the settings ask for
+/// it; the confirm card takes the ask from there), or answers at once
+/// when the settings say the card stays away.
+fn power(armed: &Signal<Option<&'static str>>, confirm: Signal<bool>) -> AnyElement {
+    let armed = armed.clone();
     let act = move |word: &'static str| {
-        if word == "suspend" {
+        if !confirm.get_untracked() {
             armed.set(None);
             nsh_dbus::logind::act(word);
             return;
         }
-        if armed.get() == Some(word) {
-            armed.set(None);
-            nsh_dbus::logind::act(word);
-        } else {
-            armed.set(Some(word));
-            let disarm = armed;
-            spawn(async move {
-                timer(Duration::from_secs(3)).await;
-                if disarm.get_untracked() == Some(word) {
-                    disarm.set(None);
-                }
-            });
-        }
+        armed.set(Some(word));
+        // An ask left waiting is taken back: a card opened by mistake
+        // closes itself before it outlives the thought that opened it.
+        let disarm = armed;
+        spawn(async move {
+            timer(Duration::from_secs(10)).await;
+            if disarm.get_untracked().is_some() {
+                disarm.set(None);
+            }
+        });
     };
     let row = view().flex_row().items_center().gap(px(theme::GAP));
-    row.child(power_button(SLEEP, "Suspend", &armed, act.clone()))
-        .child(power_button(REBOOT, "Reboot", &armed, act.clone()))
-        .child(power_button(POWER, "Power off", &armed, act))
-        .into_element()
+    row.child(power_button(
+        SLEEP,
+        "suspend",
+        "Suspend",
+        &armed,
+        act.clone(),
+    ))
+    .child(power_button(
+        REBOOT,
+        "reboot",
+        "Reboot",
+        &armed,
+        act.clone(),
+    ))
+    .child(power_button(POWER, "poweroff", "Power off", &armed, act))
+    .into_element()
 }
 
-/// One of the power row's buttons: red while its word is armed.
+/// One of the power row's buttons: lit while its word waits.
 fn power_button(
     glyph: &'static str,
+    word: &'static str,
     label: &'static str,
     armed: &Signal<Option<&'static str>>,
     act: impl Fn(&'static str) + Clone + 'static,
 ) -> AnyElement {
     let armed = armed.clone();
-    let is_armed = move || armed.get() == Some(glyph);
+    let is_armed = move || armed.get() == Some(word);
     let act = act.clone();
-    let arm = move || act(glyph);
+    let arm = move || act(word);
     bar_button()
         .selected(is_armed)
         .accessibility_label(label)
         .tooltip(tooltip().child(ui_text::tip(label)))
         .on_press(arm)
         .child(ui_text::icon(glyph, theme::colors::TEXT))
+        .into_element()
+}
+
+/// What a word asks, as the confirm card says it: the question above and
+/// the button that answers it.
+fn words(word: &'static str) -> (&'static str, &'static str) {
+    match word {
+        "suspend" => ("Suspend the machine?", "Suspend"),
+        "reboot" => ("Reboot the machine?", "Reboot"),
+        _ => ("Power off the machine?", "Power off"),
+    }
+}
+
+/// The confirm card a waiting ask lays over the card's rows: the
+/// question, and the two answers — take it back, or go through with it.
+fn confirms(armed: &Signal<Option<&'static str>>) -> AnyElement {
+    let armed = armed.clone();
+    let take_back = move || armed.set(None);
+    let armed_go = armed.clone();
+    let go = move || {
+        if let Some(word) = armed_go.get_untracked() {
+            armed_go.set(None);
+            nsh_dbus::logind::act(word);
+        }
+    };
+    let armed_title = armed.clone();
+    let armed_go_label = armed.clone();
+    view()
+        .absolute()
+        .top(px(0.0))
+        .right(px(0.0))
+        .bottom(px(0.0))
+        .left(px(0.0))
+        .rounded(px(theme::RADIUS))
+        .bg(theme::colors::SURFACE)
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(PAD))
+        .style_with(move |s| if armed.get().is_none() { s.hidden() } else { s })
+        .child(
+            text(move || SharedString::from(words(armed_title.get().unwrap_or("")).0))
+                .font_family(theme::FONT)
+                .text_size(px(theme::TEXT))
+                .number_of_lines(1)
+                .text_color(theme::colors::TEXT),
+        )
+        .child(
+            view()
+                .h(px(theme::TARGET))
+                .flex_row()
+                .items_center()
+                .gap(px(theme::GAP))
+                .child(
+                    bar_button()
+                        .accessibility_label("Cancel")
+                        .on_press(take_back)
+                        .child(ui_text::label("Cancel", theme::colors::TEXT)),
+                )
+                .child(
+                    bar_button()
+                        .selected(true)
+                        .accessibility_label(move || {
+                            SharedString::from(
+                                words(armed_go_label.get_untracked().unwrap_or("")).1,
+                            )
+                        })
+                        .on_press(go)
+                        .child(ui_text::label(
+                            move || {
+                                SharedString::from(
+                                    words(armed_go_label.get_untracked().unwrap_or("")).1,
+                                )
+                            },
+                            theme::colors::TEXT,
+                        )),
+                ),
+        )
         .into_element()
 }
 

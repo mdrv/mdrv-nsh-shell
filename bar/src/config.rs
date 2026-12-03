@@ -43,6 +43,9 @@ pub(crate) struct Config {
     /// Whether a change of the file applies while the bar runs. Read when
     /// the bar starts; `mdrv-bar reload` applies the file either way.
     pub(crate) watch: bool,
+    /// Whether the card's power asks answer through a confirm card
+    /// (default on): without one, a pressed glyph acts at once.
+    pub(crate) power_confirm: bool,
 }
 
 /// The language the popup's day and month are named in.
@@ -69,13 +72,19 @@ impl Config {
     /// The settings as a line for the log.
     pub(crate) fn describe(&self) -> String {
         format!(
-            "the strip on the {} edge at {}, the keyboard at {}, days in {}, the file watched",
+            "the strip on the {} edge at {}, the keyboard at {}, days in {}, the file {},              the power {}",
             self.side.name(),
             self.bar,
             self.keyboard,
             match self.locale {
                 Locale::En => "English",
                 Locale::Id => "Indonesian",
+            },
+            if self.watch { "watched" } else { "not watched" },
+            if self.power_confirm {
+                "confirms"
+            } else {
+                "acts at once"
             },
         )
     }
@@ -89,6 +98,7 @@ impl Default for Config {
             keyboard: 1.0,
             locale: Locale::En,
             watch: true,
+            power_confirm: true,
         }
     }
 }
@@ -313,6 +323,22 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     let watch: Option<bool> = root.get("watch").catch(&ctx).map_err(failed)?;
                     config.watch = watch.ok_or_else(|| say("`watch` is missing".to_owned()))?;
                 }
+                "power" => {
+                    let value: Value = root.get("power").catch(&ctx).map_err(failed)?;
+                    let value = value
+                        .as_object()
+                        .ok_or_else(|| say("`power` is not an object".to_owned()))?;
+                    for key in value.keys::<String>() {
+                        let key = key.catch(&ctx).map_err(failed)?;
+                        if key != "confirm" {
+                            return Err(say(format!("`power.{key}` is not a setting (confirm)")));
+                        }
+                        let confirm: Option<bool> =
+                            value.get("confirm").catch(&ctx).map_err(failed)?;
+                        config.power_confirm =
+                            confirm.ok_or_else(|| say("`power.confirm` is missing".to_owned()))?;
+                    }
+                }
                 other => {
                     return Err(say(format!(
                         "`{other}` is not a setting (position, locale, opacity, watch)"
@@ -349,6 +375,14 @@ mod tests {
     }
 
     #[test]
+    fn the_power_says_whether_a_word_asks_again() {
+        let config = parse("export default { power: { confirm: false } };").unwrap();
+        assert!(!config.power_confirm);
+        let error = parse("export default { power: { nope: true } };").unwrap_err();
+        assert!(error.message.contains("`power.nope` is not a setting"));
+    }
+
+    #[test]
     fn the_settings_are_read_from_the_default_export() {
         let config = parse(
             "const alpha: number = 0.5;\n\
@@ -358,6 +392,7 @@ mod tests {
         assert_eq!(config.side, Side::Top);
         assert_eq!(config.bar, 0.5);
         assert_eq!(config.keyboard, 0.5);
+        assert!(config.power_confirm);
         assert!(!config.watch);
     }
 
