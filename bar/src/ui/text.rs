@@ -29,6 +29,10 @@ pub(crate) fn ellipsis(
         .font_family(theme::FONT)
         .text_size(px(theme::TEXT))
         .number_of_lines(1)
+        // A flex child keeps its content's width unless told it may
+        // shrink: without this the truncation never sees a box to
+        // truncate in.
+        .min_w(px(0.0))
         .truncate()
         .text_color(color)
         .into_element()
