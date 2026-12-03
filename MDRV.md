@@ -1,0 +1,64 @@
+# mdrv-nsh-shell: notes on the fork it sits on
+
+This repo is the consumer side of the [nsh fork](https://github.com/mdrv/nsh)
+(see its `MDRV.md` for the fork's own story: what is patched against
+upstream, the sync history, the branch policy). The bar links the fork's
+`linux+android` branch by path deps (`../nsh/crates/...`), and it does not
+merely prefer the fork — several of its behaviors do not exist upstream.
+This file records which, so the next upstream merge knows what to re-verify
+on the device beyond the tests.
+
+## Fork behaviors the bar depends on
+
+- **The layer-shell strip.** The bar's windows are layer surfaces anchored
+  to the screen's edges, sized by the compositor, with the exclusive zone
+  ignored so a strip at an edge moves no window. The fork carries the layer
+  shell support; upstream has none.
+
+- **Cross-window anchors** (nsh `b292e0667`). A card can anchor to an
+  element of _another_ window. The bar opens its popup cards — the tray
+  menus, the keyboard's date-format cards, the clock's card — in
+  full-screen panel windows of their own and anchors each card to its
+  trigger in the strip or keyboard window; an origin the compositor cannot
+  answer falls back in-window. Without the patch the cards would belong to
+  the window that made them (the date cards would flip, the tray menus
+  would shrink the strip's layout).
+
+- **Hover without a motion** (nsh `b29796f45`) and **the hover cleared on
+  leaving** (nsh `79e238bcc`). The keyboard's keys and the picker's cells
+  wash under a pointer that enters the window without a motion to follow
+  (a warp, a tablet's first contact) and un-wash when it leaves — at the
+  GTK crossing controllers, not the legacy ones. Without the patches a
+  hover works once and then never again.
+
+- **The keyboard's wayland backend** (`crates/nsh-osk`) is a fork crate,
+  not a patch: the compositor's virtual keyboard, a keymap compiled from
+  the layout and grown for characters it misses (with the device
+  recreated when a grown map is not announced back, and the map rebuilt
+  around what the hand has been asking for when it outgrows its codes),
+  and the seat's input method as a second way to hand text over when the
+  compositor offers one.
+
+## When the fork moves
+
+`git -C /g/nsh merge upstream/main`, then before trusting the bar again:
+`cargo test --workspace --features mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing`
+headless, and on the device — the strip at its edge under windows, a tray
+menu and the date cards anchored to their triggers, a key washed by a
+pointer that enters without a motion and cleared when it leaves, and a
+pick of an emoji the keymap had never grown.
+
+The bar's headless tests hold the shapes (the title's cut at the middle
+half, the picker's grid, the formats' flick directions); the hover and
+the anchors are device checks — their platform side has no headless test.
+
+## House rules
+
+- The bar is its own client: `mdrv-bar toggle|osk|emoji|menu|reload` from
+  `target/debug/`. `super+b` and `super+shift+b` reach these through
+  Hyprland's binds (`~/.config/hypr/hyprland.lua`).
+- The bar's config is TypeScript at `~/.config/mdrv-bar/config.ts`,
+  authored by hand, run by the engine.
+- Relaunching the bar by hand kills the old one first; logs go under
+  `target/logs/<name>.log`. A probe or a test app must be killed before
+  the user touches the keyboard again.
