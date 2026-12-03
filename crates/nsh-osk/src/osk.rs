@@ -245,11 +245,22 @@ impl Osk {
     /// another: a script key's answer. Characters the layout has no key
     /// for stay out, as a key the keyboard lacks would.
     pub fn type_text(&self, text: &str) {
-        // Characters no layout carries (an emoji) grow the keymap first:
-        // the compositor must read the new text before any key of it.
+        // A capital the layout carries only in its lower form goes out
+        // as that lower key under a shift, as off a keyboard: growing
+        // the keymap for the capital races the map's readers, and the
+        // first key of a fresh map was lost on Hyprland (`ecember`).
+        // Only characters no shift can reach (an emoji) grow the
+        // keymap, and the compositor must read the new text before any
+        // key of it.
+        let lower_of = |character: char| -> Option<char> {
+            let mut lowered = character.to_lowercase();
+            let lower = lowered.next()?;
+            (lowered.next().is_none() && lower != character).then_some(lower)
+        };
+        let has = |character: char| self.inner.keymap.borrow().has(&Output::Char(character));
         let missing: Vec<char> = text
             .chars()
-            .filter(|character| !self.inner.keymap.borrow().has(&Output::Char(*character)))
+            .filter(|character| !has(*character) && !lower_of(*character).is_some_and(has))
             .collect();
         if !missing.is_empty() {
             // The borrow ends before the match: a match keeps its
@@ -271,8 +282,23 @@ impl Osk {
             }
         }
         for character in text.chars() {
-            self.press(Output::Char(character));
+            match lower_of(character).filter(|lower| has(*lower)) {
+                Some(lower) => self.type_shifted(lower),
+                None => self.press(Output::Char(character)),
+            }
         }
+    }
+
+    /// One character under a shift that ends with it: a capital the
+    /// layout only has in its lower form. The wire hears the shift
+    /// before the key, and the key's own unlatch takes the shift off.
+    fn type_shifted(&self, lower: char) {
+        let events = {
+            let mut input = self.inner.input.borrow_mut();
+            input.type_shifted(Output::Char(lower), Instant::now())
+        };
+        send(&self.inner.wire, &events);
+        self.inner.ui.mods.set(self.inner.input.borrow().latched());
     }
 }
 
@@ -409,8 +435,8 @@ mod tests {
         let _ = HEARD.set(Arc::clone(&heard));
         let osk = Rc::new(over(Box::new(wire)));
         let (shown, page, mods) = (osk.shown(), osk.page(), osk.mods());
-        let keys: [Rc<Osk>; 6] = std::array::from_fn(|_| Rc::clone(&osk));
-        let [show, hide, a, shift_key, symbols, typing] = keys;
+        let keys: [Rc<Osk>; 7] = std::array::from_fn(|_| Rc::clone(&osk));
+        let [show, hide, a, shift_key, symbols, typing, capital] = keys;
         let typed = signal(0);
         view()
             .flex_col()
@@ -437,6 +463,10 @@ mod tests {
             )
             .child(view().child(text("Type")).on_press(move || {
                 typing.type_text("\u{1F600}");
+                typed.set(typed.get_untracked() + 1);
+            }))
+            .child(view().child(text("Capital")).on_press(move || {
+                capital.type_text("D");
                 typed.set(typed.get_untracked() + 1);
             }))
     }
@@ -541,5 +571,30 @@ mod tests {
         let again = &heard()[before..];
         assert_eq!(again.len(), 2, "the second emoji adds no keymap: {again:?}");
         assert!(matches!(again[0], Event::Key { code: first, down: true } if first == *code));
+
+        // A capital the layout only has lower comes out as that lower
+        // key under a shift that ends with it: no keymap grows for it.
+        let keymap = crate::Keymap::new(&Layout::default()).unwrap();
+        let d = keymap.code(&Output::Char('d')).unwrap().raw();
+        let before = heard().len();
+        app.press("Capital").unwrap();
+        app.wait_for_within("typed 3", WAIT).unwrap();
+        let expected: &[Event] = &[
+            Event::Mod(Mod::Shift, true),
+            Event::Key {
+                code: d,
+                down: true,
+            },
+            Event::Key {
+                code: d,
+                down: false,
+            },
+            Event::Mod(Mod::Shift, false),
+        ];
+        assert_eq!(
+            &heard()[before..],
+            expected,
+            "the capital is the lower key under a shift, no keymap grows"
+        );
     }
 }

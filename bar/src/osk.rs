@@ -474,7 +474,7 @@ mod tests {
 
     use nsh_core::{element::AnyElement, prelude::*};
     use nsh_osk::testing::{Recording, over};
-    use nsh_osk::{Event, Keymap, Layout, Output};
+    use nsh_osk::{Event, Keymap, Layout, Mod, Output};
     use nsh_testing::{DragOptions, Headless, windowed_root_with};
 
     use super::{formats_root, surface};
@@ -630,20 +630,30 @@ mod tests {
         let long = chrono::Local::now().format("%B %-d, %Y").to_string();
         assert!(!app.shows(&long), "the formats stayed down");
         // A flick up types the long form the same way. Its capital `D`
-        // is no key of the layout: `type_text` grows the keymap for it
-        // first, so its code is the grown map's to say — the test reads
-        // the rest and counts the pair.
-        let rest: Vec<Event> = long
-            .chars()
-            .skip(1)
-            .flat_map(|character| {
-                let code = keymap.code(&Output::Char(character)).unwrap().raw();
-                [
-                    Event::Key { code, down: true },
-                    Event::Key { code, down: false },
-                ]
-            })
-            .collect();
+        // is no key of the layout: it goes out as the lower `d` under a
+        // shift that ends with it, the way a keyboard types a capital —
+        // growing the keymap for it raced the map's readers, and
+        // Hyprland dropped the first key of a fresh map.
+        let d = keymap.code(&Output::Char('d')).unwrap().raw();
+        let mut rest = vec![
+            Event::Mod(Mod::Shift, true),
+            Event::Key {
+                code: d,
+                down: true,
+            },
+            Event::Key {
+                code: d,
+                down: false,
+            },
+            Event::Mod(Mod::Shift, false),
+        ];
+        rest.extend(long.chars().skip(1).flat_map(|character| {
+            let code = keymap.code(&Output::Char(character)).unwrap().raw();
+            [
+                Event::Key { code, down: true },
+                Event::Key { code, down: false },
+            ]
+        }));
         let before = ear.lock().unwrap_or_else(|p| p.into_inner()).len();
         app.drag(
             "The date",
@@ -653,12 +663,7 @@ mod tests {
         .unwrap();
         let heard = ear.lock().unwrap_or_else(|p| p.into_inner()).clone();
         assert_eq!(
-            heard.len() - before,
-            2 * long.chars().count() + 1,
-            "the keymap tells first, then two events a character"
-        );
-        assert_eq!(
-            &heard[before + 3..],
+            &heard[before..],
             &rest[..],
             "the flick up types the day, said in full"
         );

@@ -127,6 +127,20 @@ impl Input {
         events
     }
 
+    /// Types a key under a shift that ends with it: a capital the
+    /// layout only has in its lower form goes out this way, as off a
+    /// keyboard. Growing the keymap for the capital instead races the
+    /// map's readers, and Hyprland dropped a key of a fresh map.
+    pub fn type_shifted(&mut self, output: Output, now: Instant) -> Vec<Event> {
+        if self.held.is_some() {
+            return Vec::new();
+        }
+        self.latched |= self.keymap.mask(Mod::Shift);
+        let mut events = vec![Event::Mod(Mod::Shift, true)];
+        events.extend(self.press(output, now));
+        events
+    }
+
     /// The held key went up.
     pub fn release(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
