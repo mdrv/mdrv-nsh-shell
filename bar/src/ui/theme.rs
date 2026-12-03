@@ -56,6 +56,10 @@ pub(crate) mod colors {
     pub(crate) const SEPARATOR: AdaptiveColor = tone(0xffffff, 0.2);
     /// Under the pointer.
     pub(crate) const HOVER: AdaptiveColor = tone(0xffffff, 0.1);
+
+    /// Nothing: the color a wash leaves behind when the pointer is
+    /// elsewhere.
+    pub(crate) const CLEAR: AdaptiveColor = tone(0xffffff, 0.0);
     /// Under a press.
     pub(crate) const ACTIVE: AdaptiveColor = tone(0xffffff, 0.18);
     /// The current workspace.

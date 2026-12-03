@@ -39,6 +39,13 @@ pub(crate) enum KeyButtonEvent {
 #[component]
 pub(crate) fn KeyButton(props: KeyButtonProps, cx: Scope<KeyButtonEvent>) -> impl IntoElement {
     let (lit, action) = (props.lit, props.action);
+    // The pointer's wash listens for itself: a `hover:` style's
+    // tracking belongs to a view's classes, and a builder refinement
+    // alone is nothing the platform's hover ever hears. The wash sits
+    // between the fill and the label, so a latched shift keeps its
+    // own color underneath.
+    let hovered = signal(false);
+    let (wash, enter, leave) = (hovered, hovered, hovered);
     nsh_base::button()
         .accessibility_label(props.accessibility_label)
         .role(Some(AccessibilityRole::KeyboardKey))
@@ -62,6 +69,23 @@ pub(crate) fn KeyButton(props: KeyButtonProps, cx: Scope<KeyButtonEvent>) -> imp
         .on_press_down(move || cx.emit(KeyButtonEvent::Down))
         .on_press_up(move || cx.emit(KeyButtonEvent::Up))
         .child(
+            view()
+                .absolute()
+                .top(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .rounded(px(theme::RADIUS))
+                .bg(move || {
+                    if wash.get() {
+                        theme::colors::HOVER
+                    } else {
+                        theme::colors::CLEAR
+                    }
+                })
+                .into_element(),
+        )
+        .child(
             text(props.label)
                 .font_family(theme::FONT)
                 .text_size(px(theme::osk::TEXT))
@@ -69,5 +93,7 @@ pub(crate) fn KeyButton(props: KeyButtonProps, cx: Scope<KeyButtonEvent>) -> imp
                 .number_of_lines(1)
                 .text_color(theme::colors::TEXT),
         )
+        .on_mouse_enter(move |_: &MouseEvent| enter.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| leave.set(false))
         .into_element()
 }

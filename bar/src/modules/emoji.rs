@@ -156,6 +156,41 @@ fn panel(
 /// the tab's group fill the rows, a pick types the emoji and keeps its
 /// plain form as a recent one. The recents are the picker's own prop, so
 /// a pick updates the list in place and the grid keeps its place.
+/// The props of [`emoji_cell`].
+#[derive(Debug, Clone, PartialEq, Props)]
+struct EmojiCellProps {
+    /// What the cell shows.
+    emoji: Prop<SharedString>,
+}
+
+/// One cell of the picker's grid: the emoji at 30 and the pointer's
+/// wash, told the same way the keys' is (the platform hears views that
+/// listen, not refinements). The cell owns its hover as a component,
+/// because a render's closure runs outside the reactive runtime.
+#[component]
+fn EmojiCell(props: EmojiCellProps) -> impl IntoElement {
+    let hovered = signal(false);
+    let (wash, enter, leave) = (hovered, hovered, hovered);
+    view()
+        .w_full()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::RADIUS))
+        .bg(move || {
+            if wash.get() {
+                theme::colors::HOVER
+            } else {
+                theme::colors::CLEAR
+            }
+        })
+        .child(text(props.emoji).text_size(px(30.0)))
+        .on_mouse_enter(move |_: &MouseEvent| enter.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| leave.set(false))
+        .into_element()
+}
+
 fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl IntoElement {
     let group: Signal<EmojiGroupId> = signal(EmojiGroupId::SmileysEmotion);
     let (wire, recents) = (osk, recent);
@@ -178,15 +213,7 @@ fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl I
         .searchable(false)
         .groups(move || Some(vec![group.get()]))
         .item_class("size-12")
-        .render_item(|entry: &EmojiEntry| {
-            view()
-                .w_full()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(text(entry.emoji.clone()).text_size(px(30.0)))
-        })
+        .render_item(|entry: &EmojiEntry| emoji_cell().emoji(entry.emoji.clone()))
         .empty(text(if matches!(locale, Locale::Id) {
             "Emoji yang Anda pilih muncul di sini."
         } else {
