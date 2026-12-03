@@ -38,29 +38,34 @@ pub(crate) fn center(hypr: Option<Hyprland>) -> AnyElement {
         .items_center()
         .justify_center()
         .child(match title {
-            Some(title) => ui::text::ellipsis(title, theme::colors::MUTED),
-            None => ui::text::ellipsis(SharedString::from(""), theme::colors::MUTED),
+            Some(title) => ui::text::centered_ellipsis(title, theme::colors::MUTED),
+            None => ui::text::centered_ellipsis(SharedString::from(""), theme::colors::MUTED),
         })
         .into_element()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::sync::OnceLock;
     use std::time::Duration;
+    use std::{path::PathBuf, sync::Mutex};
 
     use nsh_hyprland::testing::Compositor;
     use nsh_testing::Headless;
 
     use super::*;
 
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    /// The sockets' directory the probe reads at its mount. A mutex, not
+    /// a `OnceLock`: two fake compositors each hand their own over.
+    static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// One fake compositor at a time: whichever test holds this also
+    /// owns the directory above while its app mounts.
+    static SOLO: Mutex<()> = Mutex::new(());
     const WAIT: Duration = Duration::from_secs(10);
 
     #[component]
     fn Probe() -> impl IntoElement {
-        let sockets = nsh_hyprland::Sockets::in_dir(DIR.get().unwrap());
+        let dir = DIR.lock().unwrap().clone().unwrap();
+        let sockets = nsh_hyprland::Sockets::in_dir(&dir);
         let hypr = Hyprland::to(sockets).unwrap();
         view()
             .relative()
@@ -72,13 +77,56 @@ mod tests {
 
     #[test]
     fn the_center_shows_the_active_window_s_title() {
+        let _solo = SOLO.lock().unwrap();
         let fake = Compositor::start(nsh_hyprland::testing::fixture);
-        DIR.set(fake.dir().to_path_buf()).unwrap();
+        *DIR.lock().unwrap() = Some(fake.dir().to_path_buf());
         let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
             Probe,
         >()))
         .unwrap();
         app.first_render().unwrap();
         app.wait_for_within("one", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_very_long_title_stays_inside_the_middle_half() {
+        let _solo = SOLO.lock().unwrap();
+        // A tab's title that goes on and on, the shape the strip used to
+        // jumble around.
+        let long = format!(
+            "{} the thread — every model ranked, and still it goes on",
+            "word ".repeat(40),
+        );
+        let asked = long.clone();
+        let fake = Compositor::start(move |command| match command {
+            "j/activewindow" => format!(
+                r#"{{"address": "0x1", "mapped": true, "class": "kitty", "title": "{asked}",
+                     "workspace": {{"id": 1, "name": "1"}}, "monitor": 0}}"#,
+            ),
+            _ => nsh_hyprland::testing::fixture(command).to_owned(),
+        });
+        *DIR.lock().unwrap() = Some(fake.dir().to_path_buf());
+        let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            Probe,
+        >()))
+        .unwrap();
+        app.first_render().unwrap();
+        // The title's box: the middle half is 90..270 of the probe's 360.
+        let bounds = app
+            .screen()
+            .layout(&long)
+            .unwrap()
+            .unwrap_or_else(|| panic!("the long title is missing from the screen"))
+            .bounds;
+        assert!(
+            bounds.size.width <= px(181.0),
+            "the title's box is {:?} wide, wider than the middle half's 180",
+            bounds.size.width
+        );
+        assert!(
+            bounds.origin.x >= px(89.0),
+            "the title starts at x={:?}, left of the middle half's 90",
+            bounds.origin.x
+        );
     }
 }

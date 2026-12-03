@@ -38,6 +38,27 @@ pub(crate) fn ellipsis(
         .into_element()
 }
 
+/// One line of the strip's text, centered in its row, ending in an
+/// ellipsis where the row cuts it: a max of the row's width is the box
+/// the truncation cuts at (`ellipsis` alone still measures its content
+/// and spills over the strip).
+pub(crate) fn centered_ellipsis(
+    content: impl IntoReactive<SharedString>,
+    color: impl IntoReactive<AdaptiveColor>,
+) -> AnyElement {
+    text(content)
+        .font_family(theme::FONT)
+        .text_size(px(theme::TEXT))
+        .number_of_lines(1)
+        // The treemap label's clamp: a max of the parent's width is what
+        // finally tells the text's box a size to hold and cut at.
+        .max_w(relative(1.0))
+        .truncate()
+        .text_center()
+        .text_color(color)
+        .into_element()
+}
+
 /// A hairline between groups: upright in the strip, flat in a strip along
 /// a vertical edge (`vertical`).
 pub(crate) fn separator(vertical: bool) -> AnyElement {
