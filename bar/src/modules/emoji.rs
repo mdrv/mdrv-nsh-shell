@@ -296,3 +296,92 @@ fn tab(
         .child(text(SharedString::from(icon)).text_size(px(20.0)))
         .into_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use nsh_core::{desktop::Display, prelude::*};
+    use nsh_osk::testing::{Recording, over};
+    use nsh_testing::{Headless, windowed_root};
+
+    use super::{Side, picker, picker_window};
+
+    /// The picker, as the bar composes it, in the card's box: the
+    /// grid's emptiness on the device must repro here, headless.
+    #[component]
+    fn Probe() -> impl IntoElement {
+        let osk = over(Box::new(Recording(Arc::new(Mutex::new(Vec::new())))));
+        let recent = signal(Vec::<SharedString>::new());
+        view().w(px(504.0)).h(px(491.0)).flex_col().child(picker(
+            osk,
+            crate::config::Locale::En,
+            recent,
+        ))
+    }
+
+    #[test]
+    fn the_grid_shows_its_cells() {
+        let mut app =
+            Headless::start(nsh_engine::EngineConfig::new(windowed_root::<Probe>())).unwrap();
+        app.first_render().unwrap();
+        // A cell: the grid is empty on the device, so this is the
+        // question the test asks.
+        app.wait_for("role:option").unwrap();
+    }
+
+    /// The picker's window, open, as the bar hangs it on a display.
+    #[component]
+    fn WindowProbe() -> impl IntoElement {
+        let osk = over(Box::new(Recording(Arc::new(Mutex::new(Vec::new())))));
+        let shown = signal(Some(0usize));
+        let side = signal(Side::Bottom);
+        let locale = signal(crate::config::Locale::En);
+        let recent = signal(Vec::<SharedString>::new());
+        let full = Bounds::new(
+            Point::new(px(0.0), px(0.0)),
+            Size::new(px(1920.0), px(1080.0)),
+        );
+        let display = Display::new(nsh_core::desktop::DisplayId(0), full, full, true);
+        picker_window(shown, osk, &display, 0, side, locale, recent)
+    }
+
+    #[test]
+    fn the_window_s_grid_shows_its_cells() {
+        let mut app =
+            Headless::start(nsh_engine::EngineConfig::new(windowed_root::<WindowProbe>())).unwrap();
+        app.first_render().unwrap();
+        app.wait_for("role:option").unwrap();
+    }
+
+    /// The same window, closed at first, opened late — as the bar's
+    /// toggle opens it on the device.
+    #[component]
+    fn LateProbe() -> impl IntoElement {
+        let osk = over(Box::new(Recording(Arc::new(Mutex::new(Vec::new())))));
+        let shown = signal(None::<usize>);
+        let open = shown.clone();
+        spawn(async move {
+            timer(Duration::from_millis(200)).await;
+            open.set(Some(0));
+        });
+        let side = signal(Side::Bottom);
+        let locale = signal(crate::config::Locale::En);
+        let recent = signal(Vec::<SharedString>::new());
+        let full = Bounds::new(
+            Point::new(px(0.0), px(0.0)),
+            Size::new(px(1920.0), px(1080.0)),
+        );
+        let display = Display::new(nsh_core::desktop::DisplayId(0), full, full, true);
+        picker_window(shown, osk, &display, 0, side, locale, recent)
+    }
+
+    #[test]
+    fn the_grid_shows_its_cells_when_opened_late() {
+        let mut app =
+            Headless::start(nsh_engine::EngineConfig::new(windowed_root::<LateProbe>())).unwrap();
+        app.first_render().unwrap();
+        app.wait_for("role:option").unwrap();
+    }
+}
