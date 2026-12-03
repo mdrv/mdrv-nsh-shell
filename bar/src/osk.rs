@@ -131,8 +131,12 @@ fn date_formats(
     let (short_close, long_close) = (wash.clone(), wash.clone());
     view()
         .absolute()
-        .bottom(px(theme::osk::ROW * 2.0 + theme::osk::GAP * 3.0))
-        .left(px(theme::osk::GAP))
+        // Beside its key, not the window's corner: the date key starts
+        // 3.6 units into the extended row (36% of it) and is the first
+        // row tall, so the formats open just under it, a step right of
+        // the row's start.
+        .top(px(theme::osk::ROW + theme::osk::GAP * 2.0))
+        .left(percentage(0.37))
         .child(
             // The wash takes the tap that turns the formats down; a tap
             // on a format types instead and closes it on its own.
@@ -140,6 +144,7 @@ fn date_formats(
                 view()
                     .flex_row()
                     .gap(px(theme::osk::GAP))
+                    .w(percentage(0.26))
                     .child(short_date(short_osk, short_close))
                     .child(long_date(long_osk, locale, long_close)),
             ),
