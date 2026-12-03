@@ -288,7 +288,7 @@ pub fn Bar() -> impl IntoElement {
     let ws_showing: modules::WsShowing = signal(None);
     // The emoji picker, per screen, and the emoji typed through it.
     let emoji_showing = signal(None);
-    let emoji_recent = signal(Vec::<SharedString>::new());
+    let emoji_recent = signal(modules::recent_load());
     // A hidden strip has no clock and no workspace numbers to show
     // anything beside: the cards go with it.
     effect({

@@ -106,12 +106,17 @@ impl std::fmt::Display for Error {
     }
 }
 
-/// The file's path: `mdrv-bar/config.ts` in the configuration directory.
-pub(crate) fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+/// The bar's configuration directory.
+pub(crate) fn dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    Some(base.join("mdrv-bar").join("config.ts"))
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .map(|base| base.join("mdrv-bar"))
+}
+
+/// The config's file: `config.ts` in the bar's directory.
+pub(crate) fn path() -> Option<PathBuf> {
+    Some(dir()?.join("config.ts"))
 }
 
 /// The file's settings, the defaults when there is no file.

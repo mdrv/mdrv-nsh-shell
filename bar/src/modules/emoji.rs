@@ -9,6 +9,8 @@ use nsh_core::{
 };
 use nsh_osk::Osk;
 
+use std::path::PathBuf;
+
 use super::{
     Side,
     ui::{self, bar_button, theme},
@@ -17,6 +19,60 @@ use crate::config::Locale;
 
 /// How far the panel keeps from the screen's end.
 const INSET: f32 = 80.0;
+
+/// The picks kept between the bar's runs: a file beside the config, one
+/// JSON array of the bases, the newest first.
+fn recent_file() -> Option<PathBuf> {
+    Some(crate::config::dir()?.join("recents.json"))
+}
+
+/// The picks the file keeps, empty when it does not exist or lies.
+pub(crate) fn recent_load() -> Vec<SharedString> {
+    let Some(path) = recent_file() else {
+        return Vec::new();
+    };
+    let source = match std::fs::read_to_string(&path) {
+        Ok(source) => source,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            log::warn!("osk: the picker's recents unread: {e}; starting without them");
+            return Vec::new();
+        }
+    };
+    match serde_json::from_str::<Vec<String>>(&source) {
+        Ok(recent) => recent.into_iter().map(SharedString::from).collect(),
+        Err(e) => {
+            log::warn!("osk: the picker's recents unread: {e}; starting without them");
+            Vec::new()
+        }
+    }
+}
+
+/// The load and the save, at a path of the test's choosing.
+#[cfg(test)]
+pub(crate) fn recent_load_at(path: &PathBuf) -> Vec<SharedString> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|source| serde_json::from_str::<Vec<String>>(&source).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(SharedString::from)
+        .collect()
+}
+
+pub(crate) fn recent_save_at(path: &PathBuf, recent: &[SharedString]) {
+    let bases: Vec<String> = recent.iter().map(|base| base.to_string()).collect();
+    if let Err(e) = std::fs::write(path, serde_json::to_string(&bases).expect("a list")) {
+        log::warn!("osk: the picker's recents unwritten: {e}");
+    }
+}
+
+fn recent_save(recent: &[SharedString]) {
+    let Some(path) = recent_file() else {
+        return;
+    };
+    recent_save_at(&path, recent)
+}
 
 /// A cell: one emoji, big enough to tell from its neighbours.
 const CELL: f32 = 48.0;
@@ -238,10 +294,14 @@ fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl I
                     recent.retain(|kept| kept != base);
                     recent.insert(0, base.clone());
                     recent.truncate(24);
+                    recent_save(recent);
                 });
             }
         })
-        .on_cancel(move || recent.set(Vec::new()))
+        .on_cancel(move || {
+            recent_save(&[]);
+            recent.set(Vec::new())
+        })
         .w_full()
         .flex_1()
 }
@@ -315,7 +375,7 @@ mod tests {
     use nsh_osk::testing::{Recording, over};
     use nsh_testing::{Headless, windowed_root};
 
-    use super::{HEIGHT, Side, WIDTH, picker, picker_window};
+    use super::{HEIGHT, Side, WIDTH, picker, picker_window, recent_load_at, recent_save_at};
 
     /// The picker, as the bar composes it, in the card's box: the
     /// grid's emptiness on the device must repro here, headless.
@@ -392,5 +452,20 @@ mod tests {
             Headless::start(nsh_engine::EngineConfig::new(windowed_root::<LateProbe>())).unwrap();
         app.first_render().unwrap();
         app.wait_for("role:option").unwrap();
+    }
+
+    #[test]
+    fn the_picks_are_kept_between_the_runs() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("recents.json");
+        // Nothing kept yet: none come back.
+        assert!(recent_load_at(&path).is_empty());
+        // A save keeps the order, the newest first, across a load.
+        let picks: Vec<SharedString> = ["😉", "🥶"].into_iter().map(Into::into).collect();
+        recent_save_at(&path, &picks);
+        assert_eq!(recent_load_at(&path), picks);
+        // A file that lies is not trusted: none come back.
+        std::fs::write(&path, "not a list").unwrap();
+        assert!(recent_load_at(&path).is_empty());
     }
 }

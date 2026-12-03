@@ -19,13 +19,14 @@ nsh-tray = { path = "../crates/nsh-tray" }
 nsh-upower = { path = "../crates/nsh-upower" }
 rquickjs = { workspace = true }
 
+serde_json = { workspace = true }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { workspace = true }
 
 [dev-dependencies]
 nsh-engine = { workspace = true }
 nsh-testing = { workspace = true }
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [features]
