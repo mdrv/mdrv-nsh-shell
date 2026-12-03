@@ -10,6 +10,7 @@ mod media;
 mod system;
 
 pub(crate) use clock::Showing;
+pub(crate) use tray::menu_layer;
 pub(crate) use workspaces::Showing as WsShowing;
 mod tray;
 mod workspaces;

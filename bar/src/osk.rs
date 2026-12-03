@@ -34,6 +34,8 @@ pub(crate) fn window(
     bar: Signal<Side>,
     opacity: Signal<f32>,
     locale: Signal<crate::config::Locale>,
+    flick: Signal<bool>,
+    date_ref: ElementRef,
 ) -> AnyElement {
     let (opened, laid) = (osk.clone(), osk.clone());
     let width = display.bounds.size.width.0;
@@ -45,7 +47,105 @@ pub(crate) fn window(
         .default_size(size(px(width), px(height)))
         .attributes(move || layer(strip.get(), bar.get()))
         .open(move || opened.shown().get())
-        .content(move || surface(laid.clone(), opacity, locale))
+        .content(move || surface(laid.clone(), flick, date_ref, opacity, locale))
+        .into_element()
+}
+
+/// The keyboard's windows: the keyboard itself and the date formats'
+/// twin ([`formats_window`]). The flick signal and the date key's
+/// element live here, shared by both.
+pub(crate) fn windows(
+    osk: Osk,
+    display: &Display,
+    index: usize,
+    strip: Signal<bool>,
+    bar: Signal<Side>,
+    opacity: Signal<f32>,
+    locale: Signal<crate::config::Locale>,
+) -> Vec<AnyElement> {
+    let flick = signal(false);
+    // The date key's element, which its formats anchor to.
+    let date_ref = element_ref();
+    let (kb_flick, fmt_flick) = (flick.clone(), flick);
+    let (kb_date, fmt_date) = (date_ref.clone(), date_ref);
+    let (kb_osk, fmt_osk) = (osk.clone(), osk);
+    let fmt_locale = locale.clone();
+    vec![
+        window(
+            kb_osk, display, index, strip, bar, opacity, locale, kb_flick, kb_date,
+        ),
+        formats_window(fmt_osk, display, index, fmt_flick, fmt_locale, fmt_date),
+    ]
+}
+
+/// The keyboard's twin for the date's formats: the whole screen at the
+/// menu layer, the tray's menus' shape, which is the one that maps
+/// reliably, open only while the formats are asked for and the keyboard
+/// shows. The date key sits in the keyboard's top row, so the long
+/// format has no room above it in the keyboard's own window — from here
+/// it floats over the keyboard instead, both cards anchored to the key
+/// across the windows, each on the side its flick goes. A press on the
+/// scrim takes the formats down.
+pub(crate) fn formats_window(
+    osk: Osk,
+    display: &Display,
+    index: usize,
+    flick: Signal<bool>,
+    locale: Signal<crate::config::Locale>,
+    date_ref: ElementRef,
+) -> AnyElement {
+    let (width, height) = (display.bounds.size.width.0, display.bounds.size.height.0);
+    let (open_osk, cards_osk, cards_flick, cards_locale, cards_date) =
+        (osk.clone(), osk, flick.clone(), locale, date_ref);
+    window_el()
+        .id(format!("osk-fmt-{index}"))
+        .kind(WindowKind::Panel)
+        .display(display.id)
+        .default_size(size(px(width), px(height)))
+        .attributes(crate::modules::menu_layer())
+        .open(move || flick.get() && open_osk.shown().get())
+        .content(move || {
+            let cards_osk = cards_osk.clone();
+            // Nothing mounts while the formats are away: a closed
+            // window's scrim would take the screen's presses forever.
+            dynamic(move || {
+                if !cards_flick.get() || !cards_osk.shown().get() {
+                    return None;
+                }
+                Some(formats_root(
+                    &cards_osk,
+                    cards_flick,
+                    cards_locale,
+                    cards_date.clone(),
+                ))
+            })
+        })
+        .into_element()
+}
+
+/// What the formats' twin shows while it is open: a wash over the whole
+/// screen that closes on a press (a first frame with nothing to paint
+/// never commits, so the wash is never quite nothing) and the two cards.
+/// The Probe mounts the same root in its own window, where the cards
+/// anchor within it.
+fn formats_root(
+    osk: &Osk,
+    flick: Signal<bool>,
+    locale: Signal<crate::config::Locale>,
+    date_ref: ElementRef,
+) -> AnyElement {
+    let scrim = flick.clone();
+    view()
+        .w_full()
+        .h_full()
+        .child(
+            view()
+                .w_full()
+                .h_full()
+                .bg(theme::bar(0.02))
+                .on_press(move || scrim.set(false)),
+        )
+        .child(date_formats(osk, flick, locale, date_ref))
         .into_element()
 }
 
@@ -80,18 +180,17 @@ fn layer(strip_shown: bool, bar: Side) -> WindowAttributes {
     attributes
 }
 
-/// The keys of the page the keyboard shows, in rows that fill the width,
-/// the extended row under them while it is on, and the date's formats
-/// beside it while it is asked for, on a surface `opacity` see-through.
+/// The keys of the page the keyboard shows, in rows that fill the width
+/// and the extended row under them while it is on, on a surface
+/// `opacity` see-through. The date's formats live in their own twin
+/// window ([`formats_window`]).
 pub(crate) fn surface(
     osk: Osk,
+    flick: Signal<bool>,
+    date_ref: ElementRef,
     opacity: Signal<f32>,
     locale: Signal<crate::config::Locale>,
 ) -> impl IntoElement {
-    let flick = signal(false);
-    // The date key's element, which its formats anchor to.
-    let date_ref = element_ref();
-    let (popup_osk, popup_locale, popup_date) = (osk.clone(), locale, date_ref.clone());
     view()
         .w_full()
         .relative()
@@ -101,34 +200,26 @@ pub(crate) fn surface(
         .p(px(theme::osk::GAP))
         .gap(px(theme::osk::GAP))
         .select_none()
-        .child(dynamic({
-            let date_ref = date_ref.clone();
-            move || {
-                let page = osk.page().get();
-                let mods = osk.mods().get();
-                let rows = osk.layout().rows(page);
-                view()
-                    .flex_col()
-                    .items_stretch()
-                    .gap(px(theme::osk::GAP))
-                    .children(
-                        rows.iter()
-                            .map(|row| row_of(row, mods, &osk, page, &flick, &locale, &date_ref)),
-                    )
-            }
-        }))
         .child(dynamic(move || {
-            flick
-                .get()
-                .then(|| date_formats(&popup_osk, flick, popup_locale, popup_date.clone()))
-                .unwrap_or_else(|| view().into_element())
+            let page = osk.page().get();
+            let mods = osk.mods().get();
+            let rows = osk.layout().rows(page);
+            view()
+                .flex_col()
+                .items_stretch()
+                .gap(px(theme::osk::GAP))
+                .children(
+                    rows.iter()
+                        .map(|row| row_of(row, mods, &osk, page, &flick, &locale, &date_ref)),
+                )
         }))
 }
 
-/// The date's formats under their key: an overlay in the keyboard's own
-/// window, anchored to the key and placed below it, wherever the key's
-/// page lays it. A press on a format types today, said that way, and
-/// turns the formats down; so does the key's own press again.
+/// The date's formats beside their key: each an overlay anchored to the
+/// key from the twin's window, on the side its flick goes — the short
+/// one right of the key, the long one above it. A press on a format
+/// types today, said that way, and turns the formats down; so does a
+/// press on the twin's scrim.
 fn date_formats(
     osk: &Osk,
     flick: Signal<bool>,
@@ -137,23 +228,41 @@ fn date_formats(
 ) -> AnyElement {
     let (short_osk, long_osk) = (osk.clone(), osk.clone());
     let (short_close, long_close) = (flick.clone(), flick.clone());
+    let (short_ref, long_ref) = (date_ref.clone(), date_ref);
+    view()
+        .children([
+            format_card(
+                short_ref,
+                Placement::Right,
+                short_date(short_osk, short_close),
+            ),
+            format_card(
+                long_ref,
+                Placement::Top,
+                long_date(long_osk, locale, long_close),
+            ),
+        ])
+        .into_element()
+}
+
+/// One format's card: an overlay anchored to the date key, centered on it
+/// along the placement, kept a gap away.
+fn format_card(anchor: ElementRef, placement: Placement, child: AnyElement) -> AnyElement {
     overlay()
-        .anchor_content(&date_ref)
-        .placement(Placement::Bottom)
-        .align(Align::Start)
+        .anchor_content(&anchor)
+        .placement(placement)
+        .align(Align::Center)
         .offset(px(theme::osk::GAP))
         .child(
             view()
                 .flex_row()
-                .gap(px(theme::osk::GAP))
                 .p(px(theme::osk::GAP))
                 .rounded(px(theme::RADIUS))
                 .bg(theme::colors::SURFACE)
                 .border_1()
                 .border_color(theme::colors::BORDER)
                 .shadow_2xl()
-                .child(short_date(short_osk, short_close))
-                .child(long_date(long_osk, locale, long_close)),
+                .child(child),
         )
         .into_element()
 }
@@ -368,7 +477,7 @@ mod tests {
     use nsh_osk::{Event, Keymap, Layout, Output};
     use nsh_testing::{DragOptions, Headless, windowed_root_with};
 
-    use super::surface;
+    use super::{formats_root, surface};
     use crate::modules::keyboard;
 
     const WAIT: Duration = Duration::from_secs(10);
@@ -400,6 +509,14 @@ mod tests {
         let keys = osk.clone();
         let opacity = signal(1.0_f32);
         let locale = signal(crate::config::Locale::En);
+        let flick = signal(false);
+        let date_ref = element_ref();
+        let (cards_osk, cards_flick, cards_locale, cards_date) = (
+            keys.clone(),
+            flick.clone(),
+            locale.clone(),
+            date_ref.clone(),
+        );
         view()
             .flex_col()
             .child(keyboard::toggle(osk, false))
@@ -407,8 +524,18 @@ mod tests {
                 let osk = keys.clone();
                 osk.shown()
                     .get()
-                    .then(|| surface(osk, opacity, locale))
+                    .then(|| surface(osk, flick.clone(), date_ref.clone(), opacity, locale))
                     .map(|keys| keys.into_element())
+                    .unwrap_or_else(|| view().into_element()) as AnyElement
+            }))
+            // The formats' twin's content, mounted in this root: the
+            // Probe has no second window, so the cards anchor within it.
+            .child(dynamic(move || {
+                cards_flick
+                    .get()
+                    .then(|| {
+                        formats_root(&cards_osk, cards_flick, cards_locale, cards_date.clone())
+                    })
                     .unwrap_or_else(|| view().into_element()) as AnyElement
             }))
     }

@@ -428,7 +428,7 @@ pub fn Bar() -> impl IntoElement {
                     .clone()
                     .map(|tray| modules::menu_window(tray, menus, display, index, side));
                 let keyboard = services.osk.clone().map(|keyboard| {
-                    osk::window(
+                    osk::windows(
                         keyboard,
                         display,
                         index,
@@ -457,7 +457,7 @@ pub fn Bar() -> impl IntoElement {
                     index,
                 )];
                 windows.extend(menu);
-                windows.extend(keyboard);
+                windows.extend(keyboard.into_iter().flatten());
                 windows.extend(modules::clock_popup_window(
                     clock_showing,
                     display,
