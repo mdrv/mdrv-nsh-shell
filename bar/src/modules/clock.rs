@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use chrono::Datelike;
+use chrono::{Datelike, NaiveDate};
 use nsh_core::{
     desktop::{Display, WindowKind},
     element::{AnyElement, ElementRef, SharedString, effect, overlay, spawn, timer},
@@ -602,4 +602,29 @@ fn header(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
                 .child(ui::text::label("\u{e5e8}", theme::colors::MUTED)),
         )
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Locale, date_of};
+    use chrono::NaiveDate;
+
+    #[test]
+    fn the_date_says_itself_in_each_locale() {
+        // A Thursday: the short name in English, the full one in
+        // Indonesian.
+        let day = NaiveDate::from_ymd_opt(2026, 12, 3).expect("a date");
+        assert_eq!(date_of(day, Locale::En), "Thu, 3 December 2026");
+        assert_eq!(date_of(day, Locale::Id), "Kamis, 3 Desember 2026");
+    }
+
+    #[test]
+    fn the_date_says_the_day_it_lands_on() {
+        // A year's first day and a leap day: the months counted from zero
+        // and the leap land where they should.
+        let new_year = NaiveDate::from_ymd_opt(2027, 1, 1).expect("a date");
+        assert_eq!(date_of(new_year, Locale::En), "Fri, 1 January 2027");
+        let leap = NaiveDate::from_ymd_opt(2028, 2, 29).expect("a date");
+        assert_eq!(date_of(leap, Locale::Id), "Selasa, 29 Februari 2028");
+    }
 }

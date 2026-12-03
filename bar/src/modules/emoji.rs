@@ -375,7 +375,11 @@ mod tests {
     use nsh_osk::testing::{Recording, over};
     use nsh_testing::{Headless, windowed_root};
 
-    use super::{HEIGHT, Side, WIDTH, picker, picker_window, recent_load_at, recent_save_at};
+    use super::{
+        HEIGHT, Side, TABS, WIDTH, picker, picker_window, recent_load_at, recent_save_at, tab_names,
+    };
+    use crate::config::Locale;
+    use nsh_base::EmojiGroupId;
 
     /// The picker, as the bar composes it, in the card's box: the
     /// grid's emptiness on the device must repro here, headless.
@@ -467,5 +471,21 @@ mod tests {
         // A file that lies is not trusted: none come back.
         std::fs::write(&path, "not a list").unwrap();
         assert!(recent_load_at(&path).is_empty());
+    }
+
+    #[test]
+    fn the_tabs_are_the_groups_the_data_orders() {
+        // The recent first, then the data's groups, none twice; a name
+        // for each tab, in each locale.
+        assert_eq!(TABS[0].0, EmojiGroupId::Recent);
+        for (group, _) in TABS {
+            assert_eq!(
+                TABS.iter().filter(|(other, _)| *other == group).count(),
+                1,
+                "{group:?}"
+            );
+        }
+        assert_eq!(tab_names(Locale::En).len(), TABS.len());
+        assert_eq!(tab_names(Locale::Id).len(), TABS.len());
     }
 }

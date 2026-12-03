@@ -26,6 +26,18 @@ const ICON: f32 = 20.0;
 
 /// The workspaces of `monitor` on `hypr`: in a row along a horizontal
 /// edge, in a column along a vertical one.
+/// This screen's ordinary workspaces, the low ids first: the other
+/// screens' stay behind, and the special ones are no buttons.
+fn mine(all: &[Workspace], monitor: &str) -> Vec<Workspace> {
+    let mut mine: Vec<Workspace> = all
+        .iter()
+        .filter(|w| w.monitor == monitor && !w.is_special())
+        .cloned()
+        .collect();
+    mine.sort_by_key(|w| w.id);
+    mine
+}
+
 pub(crate) fn workspaces(
     hypr: Hyprland,
     monitor: SharedString,
@@ -36,17 +48,7 @@ pub(crate) fn workspaces(
     let mine = computed({
         let hypr = hypr.clone();
         let monitor = monitor.clone();
-        move || {
-            hypr.workspaces().with(|all| {
-                let mut mine: Vec<Workspace> = all
-                    .iter()
-                    .filter(|w| w.monitor == monitor.as_str() && !w.is_special())
-                    .cloned()
-                    .collect();
-                mine.sort_by_key(|w| w.id);
-                mine
-            })
-        }
+        move || hypr.workspaces().with(|all| mine(all, monitor.as_str()))
     });
     let selected = computed({
         let hypr = hypr.clone();
@@ -363,4 +365,32 @@ fn card(
         card = card.children(rows);
     }
     card.into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mine;
+    use nsh_hyprland::Workspace;
+
+    /// The compositor's answer, as its JSON says it.
+    fn all() -> Vec<Workspace> {
+        serde_json::from_str(
+            r#"[
+            {"id":3,"name":"3","monitor":"eDP-1","monitorID":0,"windows":1,"hasfullscreen":false,"ispersistent":false,"lastwindow":"","lastwindowtitle":"","type":"normal"},
+            {"id":-99,"name":"special:3","monitor":"eDP-1","monitorID":0,"windows":1,"hasfullscreen":false,"ispersistent":false,"lastwindow":"","lastwindowtitle":"","type":"special"},
+            {"id":2,"name":"2","monitor":"eDP-1","monitorID":0,"windows":1,"hasfullscreen":false,"ispersistent":false,"lastwindow":"","lastwindowtitle":"","type":"normal"},
+            {"id":1,"name":"1","monitor":"DP-1","monitorID":1,"windows":1,"hasfullscreen":false,"ispersistent":false,"lastwindow":"","lastwindowtitle":"","type":"normal"},
+            {"id":11,"name":"11","monitor":"eDP-1","monitorID":0,"windows":1,"hasfullscreen":false,"ispersistent":false,"lastwindow":"","lastwindowtitle":"","type":"normal"}
+        ]"#,
+        )
+        .expect("the compositor's workspaces")
+    }
+
+    #[test]
+    fn the_screen_keeps_its_own_ordinary_workspaces_in_order() {
+        let all = all();
+        let mine = mine(&all, "eDP-1");
+        let ids: Vec<i64> = mine.iter().map(|w| w.id).collect();
+        assert_eq!(ids, [2, 3, 11]);
+    }
 }
