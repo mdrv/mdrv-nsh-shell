@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          sparse-checkout: [nsh.rev]
+          sparse-checkout: nsh.rev
           sparse-checkout-cone-mode: false
           path: mdrv-nsh-shell
       - uses: actions/download-artifact@v8
