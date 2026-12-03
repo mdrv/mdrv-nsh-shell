@@ -3,6 +3,8 @@ name = "nsh-service"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "What a service module's thread and the nsh engine thread share"
 publish = false
 

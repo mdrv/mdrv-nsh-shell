@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The bar's tests ride the modules' testing faces, and clippy needs them
+  # too: without them a test module's import is a false error.
+  FEATURES: mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing,nsh-audio/testing
+
+jobs:
+  check:
+    name: Format, lint and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mdrv-nsh-shell
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: mdrv-nsh-shell
+      # The bar links the nsh fork next to the workspace (`../nsh/crates/...`).
+      - uses: actions/checkout@v6
+        with:
+          repository: mdrv/nsh
+          ref: linux+android
+          path: nsh
+      # nsh's Linux backend, as its own CI installs it. gtk4-layer-shell is
+      # not packaged by Ubuntu 24.04 (25.04 has it): built from its source,
+      # the release the bar was tried on.
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang libclang-dev libgtk-4-dev at-spi2-core python3 libxtst6 \
+            meson ninja-build pkg-config
+          git clone --depth 1 --branch v1.3.0 \
+            https://github.com/wmww/gtk4-layer-shell.git /tmp/gtk4-layer-shell
+          meson setup -Dintrospection=false -Dvapi=false -Dexamples=false \
+            -Ddocs=false -Dtests=false -Dsmoke-tests=false \
+            build /tmp/gtk4-layer-shell
+          ninja -C build
+          sudo ninja -C build install
+          sudo ldconfig
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mdrv-nsh-shell -> target
+      # Clippy does not fail the build on its warnings: the bar carries
+      # dozens (copies of signals, which copy themselves; long argument
+      # rows) older than this file. The tests need no display.
+      # `--all` reaches the nsh fork's crates through the path dependencies,
+      # and they follow nsh's own nightly format: the workspace's own
+      # packages are named instead.
+      - run: cargo fmt --check $(cargo metadata --no-deps --format-version 1
+          | python3 -c "import json,sys; print(' '.join('-p ' + p['name'] for p in json.load(sys.stdin)['packages']))")
+      - run: cargo clippy --workspace --all-targets --features "$FEATURES"
+      - run: cargo test --workspace --features "$FEATURES"
+
+  release:
+    name: Release build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: mdrv-nsh-shell
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: mdrv-nsh-shell
+      - uses: actions/checkout@v6
+        with:
+          repository: mdrv/nsh
+          ref: linux+android
+          path: nsh
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang libclang-dev libgtk-4-dev at-spi2-core python3 libxtst6 \
+            meson ninja-build pkg-config
+          git clone --depth 1 --branch v1.3.0 \
+            https://github.com/wmww/gtk4-layer-shell.git /tmp/gtk4-layer-shell
+          meson setup -Dintrospection=false -Dvapi=false -Dexamples=false \
+            -Ddocs=false -Dtests=false -Dsmoke-tests=false \
+            build /tmp/gtk4-layer-shell
+          ninja -C build
+          sudo ninja -C build install
+          sudo ldconfig
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mdrv-nsh-shell -> target
+      # What the README's install steps build.
+      - run: cargo build --release -p mdrv-bar
