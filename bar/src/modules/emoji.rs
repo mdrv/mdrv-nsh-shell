@@ -115,7 +115,7 @@ fn panel(
         .bg(theme::colors::SURFACE)
         .border_1()
         .border_color(theme::colors::BORDER)
-        .shadow_lg()
+        .shadow_2xl()
         .child(picker(osk, locale, recent));
     card = match side {
         Side::Top => card.top(px(theme::HEIGHT)).right(px(INSET)),

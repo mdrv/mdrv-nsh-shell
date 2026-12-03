@@ -353,7 +353,7 @@ fn card(
         .bg(theme::colors::SURFACE)
         .border_1()
         .border_color(theme::colors::BORDER)
-        .shadow_lg();
+        .shadow_2xl();
     if rows.is_empty() {
         card = card.child(ui::text::label(
             format!("workspace {id} has no windows"),

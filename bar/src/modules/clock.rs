@@ -8,7 +8,8 @@ use std::time::Duration;
 use chrono::Datelike;
 use nsh_core::{
     desktop::{Display, WindowKind},
-    element::{AnyElement, SharedString, effect, spawn, timer},
+    element::{AnyElement, ElementRef, SharedString, effect, overlay, spawn, timer},
+    overlay::{Align, Placement},
     prelude::*,
 };
 use nsh_osk::Osk;
@@ -17,9 +18,6 @@ use nsh_upower::Upower;
 use super::ui::{self, bar_button, theme};
 use super::{Side, TrayPart, battery, emoji, keyboard, system, tray};
 use crate::config::Locale;
-
-/// How far the popup sits from the screen's end, over the clock.
-const CLOCK_INSET: f32 = 160.0;
 
 /// One calendar day's cell.
 const CELL: f32 = 40.0;
@@ -129,6 +127,7 @@ pub(crate) fn right(
     on_screen: usize,
     showing: Showing,
     emoji: Signal<Option<usize>>,
+    anchor: ElementRef,
 ) -> AnyElement {
     let now = signal(clock());
     set_interval(Duration::from_secs(1), move || now.set(clock()));
@@ -170,12 +169,16 @@ pub(crate) fn right(
     // Hyprland does not always move it onto the popup when the popup
     // maps, and does not always keep it on the strip either.
     let picked = move || picked.set(Some((on_screen, Popup::Calendar)));
+    // The time carries the ref the date's and the calendar's windows
+    // anchor their cards to: an overlay in either window, placed beside
+    // this element as the two windows lie on the screen.
     let time = if vertical {
         let (enter_top, pick_top) = (entered, picked);
         let (enter_bottom, pick_bottom) = (entered, picked);
         view()
             .flex_col()
             .items_center()
+            .element_ref(&anchor)
             .child(
                 text(move || now.get().chars().take(2).collect::<String>())
                     .font_family(theme::FONT)
@@ -196,14 +199,18 @@ pub(crate) fn right(
             )
             .into_element()
     } else {
-        text(now)
-            .text_size(px(theme::TEXT))
-            .number_of_lines(1)
-            .tabular_nums()
-            .text_color(theme::colors::TEXT)
-            .px(px(10.0))
-            .on_mouse_enter(entered)
-            .on_press(picked)
+        view()
+            .element_ref(&anchor)
+            .child(
+                text(now)
+                    .text_size(px(theme::TEXT))
+                    .number_of_lines(1)
+                    .tabular_nums()
+                    .text_color(theme::colors::TEXT)
+                    .px(px(10.0))
+                    .on_mouse_enter(entered)
+                    .on_press(picked),
+            )
             .into_element()
     };
     group
@@ -244,10 +251,12 @@ pub(crate) fn preview_window(
     index: usize,
     side: Signal<Side>,
     locale: Signal<Locale>,
+    clock: ElementRef,
 ) -> AnyElement {
     let width = display.bounds.size.width.0;
     let height = display.bounds.size.height.0;
-    let (opened, placed, placed_side, cards_locale) = (showing, showing, side, locale);
+    let (opened, placed, placed_side, cards_locale, cards_clock) =
+        (showing, showing, side, locale, clock);
 
     // The tray's menus' twin: the whole screen at the menu layer, the
     // same root, the same scrim, the card inside a dynamic like the menu
@@ -309,32 +318,19 @@ pub(crate) fn preview_window(
                                 .on_press(move || scrim.set(None)),
                         )
                         .child({
-                            let card = view().absolute().child(
-                                view()
-                                    .w(px(280.0))
-                                    .h(px(64.0))
-                                    .on_press({
-                                        let placed = placed.clone();
-                                        move || {
-                                            if let Some((screen, Popup::Date)) = placed.get() {
-                                                placed.set(Some((screen, Popup::Calendar)));
-                                            }
+                            let card = view()
+                                .w(px(280.0))
+                                .h(px(64.0))
+                                .on_press({
+                                    let placed = placed.clone();
+                                    move || {
+                                        if let Some((screen, Popup::Date)) = placed.get() {
+                                            placed.set(Some((screen, Popup::Calendar)));
                                         }
-                                    })
-                                    .child(date_card(cards_locale)),
-                            );
-                            match placed_side.get() {
-                                Side::Top => card.top(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
-                                Side::Left => {
-                                    card.left(px(theme::HEIGHT)).bottom(px(theme::HEIGHT))
-                                }
-                                Side::Right => {
-                                    card.right(px(theme::HEIGHT)).bottom(px(theme::HEIGHT))
-                                }
-                                Side::Bottom => {
-                                    card.bottom(px(theme::HEIGHT)).right(px(CLOCK_INSET))
-                                }
-                            }
+                                    }
+                                })
+                                .child(date_card(cards_locale));
+                            beside_clock(cards_clock, placed_side, card)
                         })
                         .into_element(),
                 )
@@ -353,9 +349,11 @@ pub(crate) fn calendar_window(
     side: Signal<Side>,
     locale: Signal<Locale>,
     month: Signal<i32>,
+    clock: ElementRef,
 ) -> AnyElement {
     let (width, height) = (display.bounds.size.width.0, display.bounds.size.height.0);
-    let (placed, cards_locale, placed_side, placed_month) = (showing, locale, side, month);
+    let (placed, cards_locale, placed_side, placed_month, cards_clock) =
+        (showing, locale, side, month, clock);
 
     nsh_core::element::desktop::window()
         .id(format!("cal-{index}"))
@@ -392,8 +390,9 @@ pub(crate) fn calendar_window(
                                 .bg(theme::bar(0.02))
                                 .on_press(close),
                         )
-                        .child(card_at(
-                            placed_side.get(),
+                        .child(beside_clock(
+                            cards_clock,
+                            placed_side,
                             calendar_card(placed_month, cards_locale),
                         ))
                         .into_element(),
@@ -403,24 +402,30 @@ pub(crate) fn calendar_window(
         .into_element()
 }
 
-/// The layer attributes of the preview: anchored to the strip's edge,
-/// pushed off it by the strip's height and in from the clock's corner by
-/// [`CLOCK_INSET`].
-/// Positions an absolutely-laid-out card next to the strip's clock for
-/// the given edge, inside a full-screen window.
-fn card_at(side: Side, card: impl nsh_core::element::IntoElement) -> nsh_core::element::AnyElement {
-    let card = view().absolute().child(card);
-    match side {
-        Side::Top => card.top(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
-        Side::Left => card.left(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
-        Side::Right => card.right(px(theme::HEIGHT)).bottom(px(theme::HEIGHT)),
-        Side::Bottom => card.bottom(px(theme::HEIGHT)).right(px(CLOCK_INSET)),
-    }
-    .into_element()
+/// A card beside the clock: an overlay anchored to the clock's element,
+/// which lies in the strip's window while the card lies in its own, each
+/// taken as the compositor laid it. Off the strip's edge (over a bottom
+/// strip, under a top one, right of a left one), its end at the clock's;
+/// where that side has no room, the overlay flips, as overlays do.
+fn beside_clock(
+    clock: ElementRef,
+    side: Signal<Side>,
+    card: impl nsh_core::element::IntoElement,
+) -> AnyElement {
+    overlay()
+        .anchor_content(&clock)
+        .placement(move || match side.get() {
+            Side::Top => Placement::Bottom,
+            Side::Left => Placement::Right,
+            Side::Right => Placement::Left,
+            Side::Bottom => Placement::Top,
+        })
+        .align(Align::End)
+        .offset(px(theme::GAP))
+        .child(card)
+        .into_element()
 }
 
-/// The clear view over where the clock sits on a strip on `side`: as wide
-/// as the clock's text plus a little room, so the pointer may rest or
 /// A panel card: the popup surface itself.
 fn card() -> nsh_core::element::View {
     view()
@@ -430,7 +435,7 @@ fn card() -> nsh_core::element::View {
         .bg(theme::colors::SURFACE)
         .border_1()
         .border_color(theme::colors::BORDER)
-        .shadow_lg()
+        .shadow_2xl()
 }
 
 /// The date card: the weekday and the date, as of now.

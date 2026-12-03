@@ -69,8 +69,8 @@ pub(crate) mod colors {
     /// A key of the keyboard that does something (shift, backspace, enter).
     pub(crate) const KEY_ACTION: AdaptiveColor = tone(0x4d5666, 1.0);
 
-    /// The edge of a menu's panel.
-    pub(crate) const BORDER: AdaptiveColor = tone(0xffffff, 0.15);
+    /// The edge of a menu's panel or a popup's card.
+    pub(crate) const BORDER: AdaptiveColor = tone(0xffffff, 0.25);
     /// A battery below a seventh.
     pub(crate) const CRITICAL: AdaptiveColor = tone(0xe74c3c, 1.0);
     /// A battery below a third.

@@ -14,7 +14,10 @@ pub(crate) use workspaces::Showing as WsShowing;
 mod tray;
 mod workspaces;
 
-use nsh_core::{element::AnyElement, prelude::*};
+use nsh_core::{
+    element::{AnyElement, ElementRef},
+    prelude::*,
+};
 use nsh_hyprland::Hyprland;
 use nsh_mpris::Mpris;
 use nsh_osk::Osk;
@@ -79,9 +82,10 @@ pub(crate) fn right(
     on_screen: usize,
     showing: clock::Showing,
     emoji: Signal<Option<usize>>,
+    clock: ElementRef,
 ) -> AnyElement {
     clock::right(
-        hide, upower, tray, osk, vertical, side, on_screen, showing, emoji,
+        hide, upower, tray, osk, vertical, side, on_screen, showing, emoji, clock,
     )
 }
 
@@ -118,10 +122,11 @@ pub(crate) fn clock_popup_window(
     index: usize,
     side: Signal<Side>,
     locale: Signal<crate::config::Locale>,
+    clock: ElementRef,
 ) -> Vec<AnyElement> {
     vec![
-        clock::preview_window(showing, display, index, side, locale),
-        clock::calendar_window(showing, display, index, side, locale, signal(0)),
+        clock::preview_window(showing, display, index, side, locale, clock.clone()),
+        clock::calendar_window(showing, display, index, side, locale, signal(0), clock),
     ]
 }
 

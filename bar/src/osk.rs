@@ -5,7 +5,10 @@
 
 use nsh_core::{
     desktop::{Display, WindowAnchor, WindowAttributes, WindowExclusiveZone, WindowKind},
-    element::{AnyElement, SharedString, desktop::window as window_el},
+    element::{
+        AnyElement, ElementRef, SharedString, desktop::window as window_el, element_ref, overlay,
+    },
+    overlay::{Align, Placement},
     prelude::*,
 };
 use nsh_osk::{Action, Key, Kind, Layout, Mod, Osk, Output, Page};
@@ -86,7 +89,9 @@ pub(crate) fn surface(
     locale: Signal<crate::config::Locale>,
 ) -> impl IntoElement {
     let flick = signal(false);
-    let (popup_osk, popup_locale) = (osk.clone(), locale);
+    // The date key's element, which its formats anchor to.
+    let date_ref = element_ref();
+    let (popup_osk, popup_locale, popup_date) = (osk.clone(), locale, date_ref.clone());
     view()
         .w_full()
         .relative()
@@ -97,6 +102,7 @@ pub(crate) fn surface(
         .gap(px(theme::osk::GAP))
         .select_none()
         .child(dynamic({
+            let date_ref = date_ref.clone();
             move || {
                 let page = osk.page().get();
                 let mods = osk.mods().get();
@@ -107,47 +113,47 @@ pub(crate) fn surface(
                     .gap(px(theme::osk::GAP))
                     .children(
                         rows.iter()
-                            .map(|row| row_of(row, mods, &osk, page, &flick, &locale)),
+                            .map(|row| row_of(row, mods, &osk, page, &flick, &locale, &date_ref)),
                     )
             }
         }))
         .child(dynamic(move || {
             flick
                 .get()
-                .then(|| date_formats(&popup_osk, flick, popup_locale))
+                .then(|| date_formats(&popup_osk, flick, popup_locale, popup_date.clone()))
                 .unwrap_or_else(|| view().into_element())
         }))
 }
 
-/// The date's formats, over a wash that takes the tap that turns it
-/// down: a press on a format types today, said that way.
+/// The date's formats under their key: an overlay in the keyboard's own
+/// window, anchored to the key and placed below it, wherever the key's
+/// page lays it. A press on a format types today, said that way, and
+/// turns the formats down; so does the key's own press again.
 fn date_formats(
     osk: &Osk,
     flick: Signal<bool>,
     locale: Signal<crate::config::Locale>,
+    date_ref: ElementRef,
 ) -> AnyElement {
-    let wash = flick;
     let (short_osk, long_osk) = (osk.clone(), osk.clone());
-    let (short_close, long_close) = (wash.clone(), wash.clone());
-    view()
-        .absolute()
-        // Beside its key, not the window's corner: the date key starts
-        // 3.6 units into the extended row (36% of it) and is the first
-        // row tall, so the formats open just under it, a step right of
-        // the row's start.
-        .top(px(theme::osk::ROW + theme::osk::GAP * 2.0))
-        .left(percentage(0.37))
+    let (short_close, long_close) = (flick.clone(), flick.clone());
+    overlay()
+        .anchor_content(&date_ref)
+        .placement(Placement::Bottom)
+        .align(Align::Start)
+        .offset(px(theme::osk::GAP))
         .child(
-            // The wash takes the tap that turns the formats down; a tap
-            // on a format types instead and closes it on its own.
-            view().w_full().on_press(move || wash.set(false)).child(
-                view()
-                    .flex_row()
-                    .gap(px(theme::osk::GAP))
-                    .w(percentage(0.26))
-                    .child(short_date(short_osk, short_close))
-                    .child(long_date(long_osk, locale, long_close)),
-            ),
+            view()
+                .flex_row()
+                .gap(px(theme::osk::GAP))
+                .p(px(theme::osk::GAP))
+                .rounded(px(theme::RADIUS))
+                .bg(theme::colors::SURFACE)
+                .border_1()
+                .border_color(theme::colors::BORDER)
+                .shadow_2xl()
+                .child(short_date(short_osk, short_close))
+                .child(long_date(long_osk, locale, long_close)),
         )
         .into_element()
 }
@@ -214,6 +220,7 @@ fn row_of(
     page: Page,
     flick: &Signal<bool>,
     locale: &Signal<crate::config::Locale>,
+    date_ref: &ElementRef,
 ) -> AnyElement {
     view()
         .flex_row()
@@ -221,7 +228,7 @@ fn row_of(
         .gap(px(theme::osk::GAP))
         .children(
             row.iter()
-                .map(|key| key_of(key, mods, osk, page, flick, locale)),
+                .map(|key| key_of(key, mods, osk, page, flick, locale, date_ref)),
         )
         .into_element()
 }
@@ -237,6 +244,7 @@ fn key_of(
     page: Page,
     flick: &Signal<bool>,
     locale: &Signal<crate::config::Locale>,
+    date_ref: &ElementRef,
 ) -> AnyElement {
     if key.output == Output::None {
         return view()
@@ -268,9 +276,11 @@ fn key_of(
         let (drag_osk, end_locale) = (osk.clone(), locale.clone());
         // A flick away types its format straight away: right the short
         // one, up the long one — a plain touch leaves the formats up to
-        // pick from. The pan lives on a view around the key: the key
-        // hears only its own down and up.
+        // pick from, and a second touch takes them down. The pan and the
+        // ref the formats anchor to live on a view around the key: the
+        // key hears only its own down and up.
         return view()
+            .element_ref(date_ref)
             .on_pan_end(move |event: &nsh_core::element::PanEvent| {
                 let (x, y) = (event.translation.x.0, event.translation.y.0);
                 if x > FLICK {
@@ -281,7 +291,11 @@ fn key_of(
                     up.set(false);
                 }
             })
-            .child(button.on_down(move || ask.set(true)).on_up(move || {}))
+            .child(
+                button
+                    .on_down(move || ask.set(!ask.get()))
+                    .on_up(move || {}),
+            )
             .into_element();
     }
     button

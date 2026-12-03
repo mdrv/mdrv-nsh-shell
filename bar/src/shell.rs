@@ -21,7 +21,10 @@ use nsh_core::{
         Display, WindowAnchor, WindowAttributes, WindowExclusiveZone, WindowKind,
         WindowLayerKeyboard,
     },
-    element::{SharedString, desktop as desktop_el, desktop::window as window_el},
+    element::{
+        ElementRef, SharedString, desktop as desktop_el, desktop::window as window_el, effect,
+        element_ref,
+    },
     prelude::*,
 };
 use nsh_hyprland::Hyprland;
@@ -286,6 +289,17 @@ pub fn Bar() -> impl IntoElement {
     // The emoji picker, per screen, and the emoji typed through it.
     let emoji_showing = signal(None);
     let emoji_recent = signal(Vec::<SharedString>::new());
+    // A hidden strip has no clock and no workspace numbers to show
+    // anything beside: the cards go with it.
+    effect({
+        let (hidden_by, clock, cards) = (shown, clock_showing, ws_showing);
+        move || {
+            if !hidden_by.get() {
+                clock.set(None);
+                cards.set(None);
+            }
+        }
+    });
     let command_emoji = emoji_showing;
     spawn(async move {
         if !desktop_el::register_global_shortcut(TOGGLE, move || shown.set(!shown.get())).await {
@@ -424,6 +438,9 @@ pub fn Bar() -> impl IntoElement {
                         locale,
                     )
                 });
+                // The clock's element, which the date's and the calendar's
+                // cards anchor to from their own windows.
+                let clock_ref = element_ref();
                 let mut windows = vec![bar_window(
                     display,
                     monitor,
@@ -436,6 +453,7 @@ pub fn Bar() -> impl IntoElement {
                     clock_showing,
                     ws_showing,
                     emoji_showing,
+                    clock_ref.clone(),
                     index,
                 )];
                 windows.extend(menu);
@@ -446,6 +464,7 @@ pub fn Bar() -> impl IntoElement {
                     index,
                     side,
                     locale,
+                    clock_ref,
                 ));
                 windows.push(modules::workspaces_popup_window(
                     ws_showing,
@@ -553,6 +572,7 @@ fn bar_window(
     showing: modules::Showing,
     ws_showing: modules::WsShowing,
     emoji: Signal<Option<usize>>,
+    clock: ElementRef,
     on_screen: usize,
 ) -> AnyElement {
     let monitor = monitor.map(|monitor| monitor.name.clone());
@@ -580,6 +600,7 @@ fn bar_window(
                 showing,
                 ws_showing,
                 emoji,
+                clock,
                 on_screen,
             )
         })
@@ -600,6 +621,7 @@ fn strip(
     showing: modules::Showing,
     ws_showing: modules::WsShowing,
     emoji: Signal<Option<usize>>,
+    clock: ElementRef,
     on_screen: usize,
 ) -> impl IntoElement {
     // The strip's way out past its edge, one way per edge: the window
@@ -669,6 +691,7 @@ fn strip(
             on_screen,
             showing,
             emoji,
+            clock,
         ))
 }
 
