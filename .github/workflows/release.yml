@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build for ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: mdrv-nsh-shell
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: mdrv-nsh-shell
+      - id: fork
+        run: echo "rev=$(cat nsh.rev)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: mdrv/nsh
+          ref: ${{ steps.fork.outputs.rev }}
+          path: nsh
+      - uses: ./mdrv-nsh-shell/.github/actions/linux-deps
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mdrv-nsh-shell -> target
+      - run: cargo build --release -p mdrv-bar
+      # One archive per architecture, and what it summed to: a device
+      # installs the archive and reads the sum back before it trusts it.
+      - name: Pack
+        env:
+          ASSET: mdrv-bar-linux-${{ matrix.arch }}.tar.zst
+        run: |
+          mkdir dist
+          cp target/release/mdrv-bar dist/
+          tar --zstd -cf "dist/$ASSET" -C dist mdrv-bar
+          (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mdrv-bar-linux-${{ matrix.arch }}
+          path: mdrv-nsh-shell/dist/*
+          if-no-files-found: error
+
+  # Runs only once every architecture has built: a release is never
+  # half-published.
+  publish:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: [nsh.rev]
+          sparse-checkout-cone-mode: false
+          path: mdrv-nsh-shell
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mdrv-bar-linux-*
+          merge-multiple: true
+          path: dist
+      - name: The release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          rev=$(cat ../mdrv-nsh-shell/nsh.rev)
+          short=${rev:0:9}
+          notes="Built against [mdrv/nsh@${short}](https://github.com/mdrv/nsh/commit/${rev})."$'\n'$'\n'"Install: [Installing](https://github.com/mdrv/mdrv-nsh-shell#installing)."
+          # A run that comes again for the same tag finds the release and
+          # replaces its files.
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --title "$TAG" --notes "$notes"
+          gh release upload "$TAG" ./* --clobber
