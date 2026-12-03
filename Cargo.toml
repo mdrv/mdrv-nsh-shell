@@ -45,3 +45,12 @@ zbus = { version = "5.19", default-features = false, features = ["async-io", "bl
 
 [profile.dev]
 debug = "line-tables-only"
+
+# nsh's own release profile, which a path dependency does not inherit: one
+# unit of code generation and a fat link-time optimization let the linker
+# drop what the bar never calls. Panics still unwind: the engine catches a
+# failed row and keeps the strip up.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
