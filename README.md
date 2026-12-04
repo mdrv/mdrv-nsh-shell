@@ -1,9 +1,18 @@
 # mdrv-nsh-shell
 
+> [!CAUTION]
+> **Personal setup, not for general use.**
+> This is my private Wayland bar, maintained by and for me (mdrv), built on
+> my [nsh fork](https://github.com/mdrv/nsh) and tuned to my own machines
+> (a laptop and an aarch64 tablet, Hyprland). Development is heavily
+> LLM-assisted. Most commits are written with AI agents and verified only
+> against my own setup. No support, no stability guarantee, no release
+> schedule. If you're not me, you'll have a far better time with an
+> established bar.
+
 A touch-friendly bar and shell services for Wayland/Hyprland, written in
-Rust on [Native Shell](https://github.com/mdrv/nsh) (the `linux+android`
+Rust on my [nsh fork](https://github.com/mdrv/nsh) (the `linux+android`
 branch, which carries the layer shell support the bar's windows need).
-It replaces a QuickShell bar.
 
 Rust only: no TSX. Every service is a crate of its own, shaped like an
 nsh module (`crates/`), and the bar is an app that uses them.
@@ -59,12 +68,13 @@ to the configuration), so the next pick is one tap away.
 
 A bind reaches the words from the compositor:
 
-```
-# ~/.config/hypr/hyprland.conf
-bind = SUPER, B, exec, mdrv-bar osk
-bind = SUPER SHIFT, B, exec, mdrv-bar emoji
-bind = SUPER, C, exec, mdrv-bar control
-exec-once = flock -n /tmp/mdrv-bar.lock mdrv-bar
+```lua
+-- ~/.config/hypr/hyprland.lua
+local mainMod = 'SUPER'
+
+hl.bind(mainMod .. ' + B', hl.dsp.exec_cmd('mdrv-bar osk'))
+hl.bind(mainMod .. ' + SHIFT + B', hl.dsp.exec_cmd('mdrv-bar emoji'))
+hl.bind(mainMod .. ' + C', hl.dsp.exec_cmd('mdrv-bar control'))
 ```
 
 ## Configuring
@@ -152,9 +162,11 @@ bar runs without them, thinner.
 
 The session starts it once, guarded against a second copy:
 
-```sh
-# ~/.config/hypr/hyprland.conf
-exec-once = flock -n /tmp/mdrv-bar.lock mdrv-bar
+```lua
+-- ~/.config/hypr/hyprland.lua
+hl.on('hyprland.start', function()
+	hl.exec_cmd('flock -n /tmp/mdrv-bar.lock mdrv-bar')
+end)
 ```
 
 ## License
