@@ -3162,6 +3162,7 @@ dependencies = [
 name = "nsh-audio"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "nsh-core",
  "nsh-dbus",
