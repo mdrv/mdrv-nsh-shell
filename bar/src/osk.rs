@@ -477,7 +477,7 @@ mod tests {
     use nsh_osk::{Event, Keymap, Layout, Mod, Output};
     use nsh_testing::{DragOptions, Headless, windowed_root_with};
 
-    use super::{formats_root, surface};
+    use super::{formats_root, short_said, surface};
     use crate::modules::keyboard;
 
     const WAIT: Duration = Duration::from_secs(10);
@@ -604,7 +604,7 @@ mod tests {
         app.wait_for_within("The date", WAIT).unwrap();
         // A flick right types the short day and turns the formats down.
         let keymap = Keymap::new(&Layout::default()).unwrap();
-        let day: Vec<Event> = "2026-12-03"
+        let day: Vec<Event> = short_said(chrono::Local::now())
             .chars()
             .flat_map(|character| {
                 let code = keymap.code(&Output::Char(character)).unwrap().raw();
