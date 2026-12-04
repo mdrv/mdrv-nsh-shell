@@ -48,7 +48,7 @@ on the device beyond the tests.
 ## When the fork moves
 
 `git -C /g/nsh merge upstream/main`, then before trusting the bar again:
-`cargo test --workspace --features mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing`
+`cargo test --workspace --features mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing,nsh-audio/testing`
 headless, and on the device — the strip at its edge under windows, a tray
 menu and the date cards anchored to their triggers, a key washed by a
 pointer that enters without a motion and cleared when it leaves, a pick
@@ -63,6 +63,18 @@ half, the picker's grid, the formats' flick directions, the
 configuration's settings and what it refuses); the hover and the anchors
 are device checks — their platform side has no headless test — and so are
 the control card's sliders and its confirm card.
+
+The sync of 2026-12-04 (upstream's v0.8.1 line) left three rules for
+the next one. Run the fork's tests as its CI does, or the environment
+fails them: a `TMPDIR` outside every Cargo workspace, `nsh-engine`'s
+with `--features websocket`, the Linux platform's with no display
+(`env -u WAYLAND_DISPLAY -u DISPLAY`; there is no `xvfb-run` here). A
+warped pointer proves a hover that enters and one that leaves, nothing
+between: on this Hyprland session its motion reaches a client only
+when it changes surface, so a hover moving within the keyboard or the
+strip takes the hand. And since upstream's #3985 a strip tooltip is
+drawn past the strip, in a popup of its own: above a bottom strip, over
+the window beneath.
 
 ## House rules
 
