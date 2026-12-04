@@ -46,7 +46,7 @@ pub(crate) fn center(hypr: Option<Hyprland>) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use std::{path::PathBuf, sync::Mutex};
 
     use nsh_hyprland::testing::Compositor;
@@ -88,6 +88,23 @@ mod tests {
         app.wait_for_within("one", WAIT).unwrap();
     }
 
+    /// The bounds of the view that shows `text`. The compositor's answer
+    /// lands a frame or more after the first render, so this waits for it,
+    /// as `wait_for_within` does for what a probe shows.
+    fn bounds_of(app: &Headless, text: &str) -> Bounds<Points> {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(found) = app.screen().layout(text).unwrap() {
+                return found.bounds;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{text:?} is missing from the screen"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn a_very_long_title_stays_inside_the_middle_half() {
         let _solo = SOLO.lock().unwrap();
@@ -112,12 +129,7 @@ mod tests {
         .unwrap();
         app.first_render().unwrap();
         // The title's box: the middle half is 90..270 of the probe's 360.
-        let bounds = app
-            .screen()
-            .layout(&long)
-            .unwrap()
-            .unwrap_or_else(|| panic!("the long title is missing from the screen"))
-            .bounds;
+        let bounds = bounds_of(&app, &long);
         assert!(
             bounds.size.width <= px(181.0),
             "the title's box is {:?} wide, wider than the middle half's 180",
