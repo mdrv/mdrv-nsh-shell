@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::pin::Pin;
 use std::process::{Command, Stdio};
 
@@ -32,11 +33,30 @@ async fn listen_work(
     sender: &Sender<Sinks>,
     stopped: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), Error> {
-    let mut told = Command::new("pactl")
-        .arg("subscribe")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+    // The bar's children inherit its file locks, and a subscribe left
+    // behind holds the start lock open: the kernel is asked to take the
+    // child down when the bar dies, whatever the death of it.
+    // SAFETY: `pre_exec` only registers what the child runs after the
+    // fork; nothing here touches a pointer or a thread.
+    let mut told = unsafe {
+        Command::new("pactl")
+            .arg("subscribe")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .pre_exec(|| unsafe {
+                // SAFETY: the calls only read and set the child's own state.
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::getppid() == 1 {
+                    return Err(std::io::Error::other(
+                        "the bar was gone before the subscribe began",
+                    ));
+                }
+                Ok(())
+            })
+            .spawn()?
+    };
     // The sinks' shape now, before any event tells of a change.
     answer(sender)?;
     let mut lines = BufReader::new(told.stdout.take().expect("the subscribe is piped")).lines();

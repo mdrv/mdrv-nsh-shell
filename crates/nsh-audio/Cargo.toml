@@ -10,6 +10,7 @@ description = "PulseAudio/PipeWire's sinks as nsh signals: the sinks, their volu
 keywords = ["nshm", "audio", "pulseaudio", "pipewire", "volume"]
 
 [dependencies]
+libc = "0.2"
 log = { workspace = true }
 nsh-core = { workspace = true }
 nsh-dbus = { path = "../nsh-dbus" }
