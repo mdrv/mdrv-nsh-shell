@@ -2,13 +2,13 @@
 
 > [!CAUTION]
 > **Personal setup, not for general use.**
-> This is my private Wayland bar, maintained by and for me (mdrv), built on
-> my [nsh fork](https://github.com/mdrv/nsh) and tuned to my own machines
-> (a laptop and an aarch64 tablet, Hyprland). Development is heavily
-> LLM-assisted. Most commits are written with AI agents and verified only
-> against my own setup. No support, no stability guarantee, no release
-> schedule. If you're not me, you'll have a far better time with an
-> established bar.
+> A Wayland bar built for my own machines (a Hyprland laptop and an
+> aarch64 tablet) on my [nsh fork](https://github.com/mdrv/nsh), heavily
+> LLM-assisted and verified only against my own setup. No support, no
+> stability guarantee, no release schedule. If you're not me, you'll have
+> a far better time with [Waybar](https://github.com/Alexays/Waybar),
+> [ironbar](https://github.com/JakeStanger/ironbar) or
+> [ashell](https://github.com/MalpenZibo/ashell).
 
 A touch-friendly bar and shell services for Wayland/Hyprland, written in
 Rust on my [nsh fork](https://github.com/mdrv/nsh) (the `linux+android`
@@ -16,6 +16,8 @@ branch, which carries the layer shell support the bar's windows need).
 
 Rust only: no TSX. Every service is a crate of its own, shaped like an
 nsh module (`crates/`), and the bar is an app that uses them.
+
+![The strip and the on-screen keyboard](assets/screenshot.png)
 
 | Crate        | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -129,9 +131,22 @@ architectures and publishes it (`.github/workflows/release.yml`).
 
 ## Installing
 
-A release is two archives, one per architecture (`x86_64`, `aarch64`),
-each with a checksum. A machine installs the bar from the latest one
-without building it:
+On Arch and Arch Linux ARM, a personal pacman repo carries it:
+
+```ini
+# /etc/pacman.conf
+[mdrv]
+SigLevel = Optional TrustAll
+Server = https://mdrv.github.io/alarm/$arch
+```
+
+```sh
+sudo pacman -Syu mdrv-bar
+```
+
+Without the repo, a release is two archives, one per architecture
+(`x86_64`, `aarch64`), each with a checksum. A machine installs the bar
+from the latest one without building it:
 
 ```sh
 arch=$(uname -m)   # x86_64 or aarch64
