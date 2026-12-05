@@ -16,6 +16,15 @@
 //! the settings only aim it — `list` names the command whose lines
 //! fill a menu, `run` the line a choice becomes.
 //!
+//! An editor walks along: the launcher keeps the settings' TypeScript
+//! schema beside the file (`mdrv-launch.d.ts` and a `tsconfig.json`
+//! that reads it, rewritten whenever they differ from its own rules),
+//! the settings wrapped in `defineConfig` — a global that is nothing
+//! at all, seen through here — and `mdrv-launch check` applies the
+//! same rules plus the TypeScript's when `tsc` is installed. The
+//! launcher itself never reads types: what is refused below is
+//! refused here too.
+//!
 //! ```ts
 //! export default defineConfig({
 //!   prompt: "run:",            // shown before what is typed
