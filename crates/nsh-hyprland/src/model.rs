@@ -200,6 +200,11 @@ pub struct Client {
     /// Whether it asked for attention since it last had it. The answer
     /// has no such field: the tracker sets it from the `urgent` event.
     pub urgent: bool,
+    /// Its place in the compositor's focus history: `0` is the window
+    /// with focus, `1` the one that had it before. A compositor too old
+    /// to keep the history answers without the field.
+    #[serde(rename = "focusHistoryID")]
+    pub focus_history_id: Option<i64>,
 }
 
 impl Client {

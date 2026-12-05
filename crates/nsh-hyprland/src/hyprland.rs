@@ -281,6 +281,24 @@ impl Hyprland {
         }
     }
 
+    /// Gives the window of `address` the focus. On a Lua-configured
+    /// instance the dispatch goes as the focus's argument
+    /// (`hl.dsp.focus`), since the instance would take the string form
+    /// for a Lua expression it cannot read.
+    pub async fn focus_window(&self, address: impl fmt::Display) -> Result<(), Error> {
+        let target = format!("address:{address}");
+        match self.inner.provider {
+            ipc::Provider::Hyprlang => self.dispatch(format_args!("focuswindow {target}")).await,
+            ipc::Provider::Lua => {
+                self.dispatch(format_args!(
+                    "hl.dsp.focus({{ window = {} }})",
+                    ipc::lua_quote(&target)
+                ))
+                .await
+            }
+        }
+    }
+
     /// Sets a configuration `keyword` to `value` until it is reloaded.
     pub async fn keyword(&self, keyword: &str, value: impl fmt::Display) -> Result<(), Error> {
         self.dispatch(format_args!("keyword {keyword} {value}"))
@@ -537,5 +555,93 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    static FOCUS_HYPRLANG: OnceLock<PathBuf> = OnceLock::new();
+    static FOCUS_LUA: OnceLock<PathBuf> = OnceLock::new();
+
+    /// Asks for a window's focus, once there is a compositor.
+    #[component]
+    fn HyprlangFocusProbe() -> impl IntoElement {
+        let hypr = Hyprland::to(Sockets::in_dir(FOCUS_HYPRLANG.get().unwrap())).unwrap();
+        let connected = hypr.connected();
+        spawn(async move {
+            hypr.focus_window("0xabc").await.unwrap();
+        });
+        view().child(text(move || connected.get().to_string()))
+    }
+
+    /// Asks for a window's focus, once there is a compositor.
+    #[component]
+    fn LuaFocusProbe() -> impl IntoElement {
+        let hypr = Hyprland::to(Sockets::in_dir(FOCUS_LUA.get().unwrap())).unwrap();
+        let connected = hypr.connected();
+        spawn(async move {
+            hypr.focus_window("0xabc").await.unwrap();
+        });
+        view().child(text(move || connected.get().to_string()))
+    }
+
+    /// A compositor configured by `provider` (`configProvider:` in its
+    /// `systeminfo`), the rest as the fixtures answer.
+    fn compositor_by(provider: &'static str) -> Compositor {
+        Compositor::start(move |command: &str| match command {
+            "systeminfo" => format!("config by something\nconfigProvider: {provider}\n"),
+            other => answer(other),
+        })
+    }
+
+    /// Pumps `tick` until `fake` heard a dispatch.
+    fn until_dispatched(fake: &Compositor, mut tick: impl FnMut(Duration)) {
+        let started = Instant::now();
+        while !fake
+            .asked()
+            .iter()
+            .any(|asked| asked.starts_with("dispatch "))
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the focus was never asked for"
+            );
+            tick(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_focus_reaches_a_hyprlang_instance_in_its_own_words() {
+        let fake = compositor_by("hyprlang");
+        FOCUS_HYPRLANG.set(fake.dir().to_path_buf()).ok().unwrap();
+        let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            HyprlangFocusProbe,
+        >()))
+        .unwrap();
+        app.first_render().unwrap();
+        until_dispatched(&fake, |wait| app.wait(wait).unwrap());
+        let asked = fake.asked();
+        assert!(
+            asked
+                .iter()
+                .any(|asked| asked == "dispatch focuswindow address:0xabc"),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn a_focus_reaches_a_lua_instance_in_its_own_words() {
+        let fake = compositor_by("lua");
+        FOCUS_LUA.set(fake.dir().to_path_buf()).ok().unwrap();
+        let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            LuaFocusProbe,
+        >()))
+        .unwrap();
+        app.first_render().unwrap();
+        until_dispatched(&fake, |wait| app.wait(wait).unwrap());
+        let asked = fake.asked();
+        assert!(
+            asked
+                .iter()
+                .any(|asked| asked == "dispatch hl.dsp.focus({ window = \"address:0xabc\" })"),
+            "{asked:?}"
+        );
     }
 }
