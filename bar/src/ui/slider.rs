@@ -13,12 +13,18 @@ fn action(name: &str) -> AccessibilityActionDef {
     }
 }
 
-/// A rail a hand moves along: a press picks the fraction under it and a
-/// drag goes on from there, touch screens too. While a hand is on it
-/// the slider shows its own writes; without one it follows `truth`
-/// (what the daemon says), when there is one. `change` speaks for every
-/// move, `commit` for the hand letting go. Screen readers hear an
-/// adjustable control.
+/// How far a hand must travel before its press counts as a drag, not a
+/// click: the twitch of a landing finger stays a click.
+const DRAG: f32 = 3.0;
+
+/// A rail a hand rides. A press only arms it: whether that press is a
+/// drag is the hand's next word, and guessing at the press would move
+/// the value before the hand means it. A hand that travels becomes a
+/// drag, the fraction following the pointer; a hand that lets go where
+/// it pressed leaves the value alone. While a hand is on it the slider
+/// shows its own writes; without one it follows `truth` (what the daemon
+/// says), when there is one. `change` speaks for every write, `commit`
+/// for the hand letting go. Screen readers hear an adjustable control.
 pub(crate) fn slider(
     value: Signal<f32>,
     truth: Option<Memo<f32>>,
@@ -28,35 +34,35 @@ pub(crate) fn slider(
 ) -> AnyElement {
     let rail = signal(Bounds::<Points>::default());
     let dragging = stored(false);
-    let from: Stored<Option<f32>> = stored(None);
+    // Where the hand pressed, until it either drags or lets go.
+    let pressed: Stored<Option<Point<Points>>> = stored(None);
 
     effect(move || {
-        if !dragging.get() {
-            if let Some(truth) = truth {
-                value.set(truth.get().clamp(0.0, 1.0));
-            }
+        if !dragging.get()
+            && let Some(truth) = truth
+        {
+            value.set(truth.get().clamp(0.0, 1.0));
         }
     });
 
+    // The fraction of the rail under a point: None while the rail has not
+    // been measured — a guess of 0 would speak for the daemon.
     let at = {
         let rail = rail.read_only();
         move |location: Point<Points>| {
             let frame = rail.get_untracked();
             let width = frame.size.width.0;
-            if width <= 0.0 {
-                return 0.0;
-            }
-            (((location.x - frame.origin.x).0 / width).clamp(0.0, 1.0)) as f32
+            (width > 0.0)
+                .then(|| (((location.x - frame.origin.x).0 / width).clamp(0.0, 1.0)) as f32)
         }
     };
     let at = Rc::new(at);
-    let grant_at = Rc::clone(&at);
+    let move_at = Rc::clone(&at);
 
     let (change, commit) = (Rc::new(change), Rc::new(commit));
-    let grant_change = Rc::clone(&change);
     let move_change = Rc::clone(&change);
     let nudge_change = Rc::clone(&change);
-    let grant_commit = Rc::clone(&commit);
+    let release_commit = Rc::clone(&commit);
     let move_commit = Rc::clone(&commit);
     let nudge_commit = Rc::clone(&commit);
 
@@ -107,31 +113,36 @@ pub(crate) fn slider(
         .claim_touches(TouchClaim::on_start().ask(|request: &ClaimRequest| request.claim()))
         .keep_touches(true)
         .on_responder_grant(move |e: &ResponderEvent| {
-            let at = grant_at(e.location);
-            from.replace(Some(at));
-            dragging.replace(true);
-            value.set(at);
-            grant_change(at);
+            // Arming only: the value waits for the hand's next word.
+            pressed.replace(Some(e.location));
+            dragging.replace(false);
         })
         .on_responder_move(move |e: &ResponderEvent| {
-            let Some(started) = from.get() else {
+            let Some(started) = pressed.get() else {
                 return;
             };
-            let width = rail.get_untracked().size.width.0;
-            let delta = e.gesture.delta.x.0 as f32 / width.max(1.0);
-            let at = (started + delta).clamp(0.0, 1.0);
-            value.set(at);
-            move_change(at);
-        })
-        .on_responder_release(move |_: &ResponderEvent| {
-            if dragging.replace(false) {
-                from.replace(None);
-                grant_commit();
+            if (e.location.x.0 - started.x.0).abs() < DRAG {
+                return;
+            }
+            dragging.replace(true);
+            if let Some(at) = move_at(e.location) {
+                value.set(at);
+                move_change(at);
             }
         })
+        .on_responder_release(move |_: &ResponderEvent| {
+            let was_dragging = dragging.replace(false);
+            pressed.replace(None);
+            if was_dragging {
+                // The drag's answer is already on its way; say the hand is done.
+                release_commit();
+            }
+            // A bare press changes nothing: the value is where the hand
+            // found it.
+        })
         .on_responder_terminate(move |_: &ResponderEvent| {
+            pressed.replace(None);
             if dragging.replace(false) {
-                from.replace(None);
                 move_commit();
             }
         })
