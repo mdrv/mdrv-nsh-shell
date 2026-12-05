@@ -22,7 +22,7 @@
 //!
 //! While the keys hold a row that shows something — a menu row's
 //! picture, an entry's or a window's theme icon — it draws in a window
-//! of its own across the corner, at the box's height (`preview: false`
+//! of its own right above the box, the box's size (`preview: false`
 //! puts that window away).
 //!
 //! `shell` owns the state, `config` the settings file

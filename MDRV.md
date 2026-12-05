@@ -136,8 +136,9 @@ menu runs its command on every open (three seconds to answer), reads
 third field, when there, is the picture the preview window shows — a
 thumbnail, when the payload is too big to load whole. While the keys
 hold a row that shows something — a menu's picture, an entry's or a
-window's theme icon — it draws in a window of its own across the
-corner, at the box's height; `preview: false` puts it away, a menu
+window's theme icon — it draws in a window of its own right above the
+box, the box's size (below it on a top corner); `preview: false` puts
+it away, a menu
 asks with `preview: true`, and the pictures a menu shows are read only
 from the directories `preview_roots` names, a grant taken when the
 launcher starts.

@@ -160,10 +160,10 @@ pub fn Launch() -> impl IntoElement {
             },
             move |_| state.open.set(false),
         );
-        // Backspace on nothing typed leaves a source that is not the
-        // default one for it — the way back from a window switcher or a
-        // menu without closing the box. The key goes on to the field,
-        // which deletes with it whenever something is typed.
+        // Backspace on nothing typed puts the launcher away: opened by
+        // a keybind, there is no source to go back to. The key goes on
+        // to the field, which deletes with it whenever something is
+        // typed.
         on_key_with(
             "backspace",
             KeyOptions {
@@ -172,10 +172,8 @@ pub fn Launch() -> impl IntoElement {
                 ..Default::default()
             },
             move |_| {
-                if state.query.get_untracked().is_empty()
-                    && state.active.get_untracked() != Sources::DEFAULT
-                {
-                    enter(&state, Sources::DEFAULT);
+                if state.query.get_untracked().is_empty() {
+                    state.open.set(false);
                 }
             },
         );

@@ -58,10 +58,10 @@ pub(crate) fn window(display: &Display, state: State, rows: Memo<Vec<Row>>) -> A
         .into_element()
 }
 
-/// The preview's window on `display`: across the corner from the box, on
-/// the same line, at the box's height and `preview_max_width` wide. It
-/// never takes the keyboard, and it is only there while the box is open
-/// and the row the keys hold has something to show.
+/// The preview's window on `display`: right above the box (below it on
+/// a top corner), the box's size. It never takes the keyboard, and it
+/// is only there while the box is open and the row the keys hold has
+/// something to show.
 pub(crate) fn preview_window(display: &Display, state: State) -> AnyElement {
     let id = format!("launch-preview-{:?}", display.id);
     let config_now = state.config.get_untracked();
@@ -69,40 +69,28 @@ pub(crate) fn preview_window(display: &Display, state: State) -> AnyElement {
         .id(id)
         .kind(WindowKind::Panel)
         .display(display.id)
-        .default_size(size(
-            px(config_now.preview_max_width),
-            px(box_height(&config_now)),
-        ))
+        .default_size(size(px(config_now.width), px(box_height(&config_now))))
         .attributes(move || preview_attributes(&state.config.get()))
         .open(move || state.open.get() && state.config.get().preview && state.held.get().is_some())
-        .content(move || preview_of(&state.config.get(), state.held.get()))
+        // A dynamic: the window's content is mounted once, so the
+        // held row's picture is asked for through one, like the prompt.
+        .content(move || dynamic(move || preview_of(&state.config.get(), state.held.get())))
         .into_element()
 }
 
-/// The preview's layer-shell attributes: the corner mirrored across the
-/// vertical axis — the box's other side, on the same line — the box's
-/// margins, over docks, and never the keyboard.
+/// The preview's layer-shell attributes: the box's own corner and side
+/// margins, but stacked one box's height farther from the screen's
+/// edge — above the box on a bottom corner, below it on a top one —
+/// over docks, and never the keyboard.
 fn preview_attributes(config: &Config) -> WindowAttributes {
     let mut attributes = WindowAttributes::default();
-    attributes.screen_anchor = Some(Some(mirrored(config.corner)));
-    attributes.screen_margin = Some(Some(size(
-        px(config.gap),
-        px(config.gap + config.clearance),
-    )));
+    attributes.screen_anchor = Some(Some(anchor(config.corner)));
+    let apart = config.gap + config.clearance + box_height(config) + config.gap;
+    attributes.screen_margin = Some(Some(size(px(config.gap), px(apart))));
     attributes.exclusive_zone = Some(WindowExclusiveZone::Ignore);
     attributes.layer_keyboard = Some(WindowLayerKeyboard::None);
     attributes.transparent = Some(true);
     attributes
-}
-
-/// The box's corner mirrored across the vertical axis: its other side.
-fn mirrored(corner: Corner) -> WindowAnchor {
-    match corner {
-        Corner::BottomRight => WindowAnchor::BottomLeft,
-        Corner::BottomLeft => WindowAnchor::BottomRight,
-        Corner::TopRight => WindowAnchor::TopLeft,
-        Corner::TopLeft => WindowAnchor::TopRight,
-    }
 }
 
 /// What the preview shows while the keys hold a row: its picture fitted

@@ -28,8 +28,7 @@
 //!   corner: "bottom_right",    // bottom_left | top_right | top_left too
 //!   max_rows: 6,               // rows of results shown at once
 //!   preview: true,             // the held row's preview, in a window
-//!                              // of its own across the corner
-//!   preview_max_width: 420,    // points, the preview window's width
+//!                              // of its own above the box
 //!   close_after: 5,            // s of no typing before it closes; 0 never
 //!   caret: 4,                  // pt between the typing caret and the words
 //!                              // it follows; `false` hides the caret
@@ -238,9 +237,6 @@ pub(crate) struct Config {
     /// own across the corner — a menu row's picture, an entry's or a
     /// window's icon. `false` puts that window away for every source.
     pub(crate) preview: bool,
-    /// The preview window's width, points: what it shows fits this, at
-    /// the box's height.
-    pub(crate) preview_max_width: f32,
     /// The directories a menu row's picture may be read from. Read when
     /// the launcher starts (the read grant is taken then), like `watch`.
     pub(crate) preview_roots: Vec<String>,
@@ -313,7 +309,6 @@ impl Default for Config {
             max_rows: 6,
             close_after: 5.0,
             preview: true,
-            preview_max_width: 420.0,
             preview_roots: Vec::new(),
             caret: Some(4.0),
             watch: true,
@@ -531,9 +526,6 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     config.preview =
                         preview.ok_or_else(|| say("`preview` is missing".to_owned()))?;
                 }
-                "preview_max_width" => {
-                    config.preview_max_width = number(ctx, root, "preview_max_width")?
-                }
                 "preview_roots" => {
                     let value: Value = root.get("preview_roots").catch(ctx).map_err(failed)?;
                     let array = value.as_array().ok_or_else(|| {
@@ -622,7 +614,7 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     return Err(say(format!(
                         "`{other}` is not a setting (prompt, font, font_size, line_height, \
                          width, gap, clearance, corner, max_rows, close_after, caret, \
-                         watch, preview, preview_max_width, preview_roots, terminal, \
+                         watch, preview, preview_roots, terminal, \
                          windows, menus, colors, shadow)"
                     )));
                 }
@@ -1290,16 +1282,14 @@ mod tests {
     fn the_preview_is_on_by_default_and_a_menu_asks_for_it() {
         let config = Config::default();
         assert!(config.preview);
-        assert_eq!(config.preview_max_width, 420.0);
         assert!(config.preview_roots.is_empty());
         let config = parse(
-            "export default { preview: false, preview_max_width: 300, \
+            "export default { preview: false, \
              preview_roots: [\"/home/u/pictures\"], menus: { wall: { \
              rows: [{ label: \"L\", run: \"r\" }], preview: true } } }",
         )
         .unwrap();
         assert!(!config.preview);
-        assert_eq!(config.preview_max_width, 300.0);
         assert_eq!(config.preview_roots, ["/home/u/pictures".to_owned()]);
         assert!(config.menus[0].preview);
     }
