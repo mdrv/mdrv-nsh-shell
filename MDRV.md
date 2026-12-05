@@ -92,3 +92,20 @@ the window beneath.
   grants none: without a root the load only warns (`js: … not granted`)
   and the element paints nothing. `bar/src/main.rs` grants the XDG icon
   directories; `bar/nsh.json` declares the same roots for a manifest run.
+
+## The launcher (`launch/`)
+
+The same repo also carries `mdrv-launch`, a text-only run box standing in
+for tofi: `mdrv-launch` runs the daemon, `mdrv-launch toggle|show|hide|reload`
+is the IPC a compositor bind sends (the socket is `mdrv-launch.sock` in the
+runtime directory). One layer window in a configurable corner (bottom
+right by default), keyboard exclusive while open, closed by Escape, by
+the bind, and after `close_after` seconds without typing. Its settings
+live at `~/.config/mdrv-launch/config.ts` (prompt, font, colors, corner,
+rows, idle, terminal), watched like the bar's.
+
+Two facts the next change should not relearn: closing the box quits
+Linux apps by default, so the root sets `QuitMode::Explicit` — the
+daemon must outlive its window; and a `.desktop` INI's header wins
+over the action groups under it (an action group must not shadow the
+header), while `NoDisplay`, `Hidden` and a non-`Application` type lose.
