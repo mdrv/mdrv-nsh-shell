@@ -15,22 +15,19 @@
 //!   line_height: 1.5,          // × font_size, one row of the list
 //!   width: 460,                // points, the box's width
 //!   gap: 14,                   // points from the screen's edges
+//!   clearance: 36,             // the bar strip's height, kept clear
 //!   corner: "bottom_right",    // bottom_left | top_right | top_left too
 //!   max_rows: 6,               // rows of results shown at once
 //!   close_after: 5,            // s of no typing before it closes; 0 never
 //!   watch: true,               // apply a change of the file while it runs
 //!   terminal: "kitty",         // runs entries that ask for a terminal
 //!   colors: {
-//!     background: "#14161a",
-//!     opacity: 0.96,
 //!     text: "#ffffff",
 //!     muted: "#ffffff99",
-//!     accent: "#82aaff",
-//!     selection: "#ffffff14",
-//!     border: "#ffffff26",
-//!     shadow: "#000000",
+//!     accent: "#82aaff",     // the row the Up and Down keys hold
+//!     shadow: "#000000",     // the text's shadow
 //!   },
-//!   shadow: { opacity: 1.0, offset: 1.0, blur: 2.0 }, // the text's
+//!   shadow: { opacity: 1.0, offset: 2.0, blur: 4.0 }, // the text's
 //! };
 //! ```
 
@@ -78,6 +75,19 @@ impl Corner {
             Self::TopRight => "top_right",
             Self::TopLeft => "top_left",
         }
+    }
+
+    /// Whether the corner is one of the screen's right ones: there the
+    /// list right-aligns, to hug the edge instead of trailing leftward.
+    pub(crate) fn is_right(self) -> bool {
+        matches!(self, Self::BottomRight | Self::TopRight)
+    }
+
+    /// Whether the corner is one of the screen's low ones: there the
+    /// stack hugs the bottom and the keys' first hold sits on the row
+    /// nearest the typed line — the list's last.
+    pub(crate) fn is_bottom(self) -> bool {
+        matches!(self, Self::BottomRight | Self::BottomLeft)
     }
 }
 
@@ -139,8 +149,8 @@ impl Default for Shadow {
     fn default() -> Self {
         Self {
             opacity: 1.0,
-            offset: 1.0,
-            blur: 2.0,
+            offset: 2.0,
+            blur: 4.0,
         }
     }
 }
@@ -160,6 +170,9 @@ pub(crate) struct Config {
     pub(crate) width: f32,
     /// The box's distance from the screen's edges, points.
     pub(crate) gap: f32,
+    /// Points of the screen's bar-side edge kept clear above the gap —
+    /// the strip's height, when the launcher shares that edge with it.
+    pub(crate) clearance: f32,
     /// The corner the box tucks into.
     pub(crate) corner: Corner,
     /// How many results show at once.
@@ -173,23 +186,12 @@ pub(crate) struct Config {
     pub(crate) watch: bool,
     /// What runs an entry that asks for a terminal.
     pub(crate) terminal: String,
-    /// The box's color.
-    pub(crate) background: Swatch,
-    /// How much of the box's color covers the wallpaper: 0 see-through,
-    /// 1 solid.
-    pub(crate) background_opacity: f32,
-    /// The box's edge line.
-    pub(crate) border: Swatch,
-    /// The edge line's width, points; 0 no line.
-    pub(crate) border_width: f32,
     /// The text's color.
     pub(crate) text: Swatch,
     /// The color of text that is information (the prompt).
     pub(crate) muted: Swatch,
     /// The color of the row the Up and Down keys hold.
     pub(crate) accent: Swatch,
-    /// The wash behind the row the keys hold.
-    pub(crate) selection: Swatch,
     /// The text shadow's color.
     pub(crate) shadow_color: Swatch,
     /// The text shadow's shape.
@@ -200,12 +202,14 @@ impl Config {
     /// The settings as a line for the log.
     pub(crate) fn describe(&self) -> String {
         format!(
-            "{}, {} pt {} at {}, {} pt from the {} corner, {} rows, {}s of quiet, {}",
+            "{}, {} pt {} at {}, {} pt from the screen's edge with {} pt of the strip kept \
+             clear, the {} corner, {} rows, {}s of quiet, {}",
             self.prompt,
             self.font_size,
             self.font,
             self.width,
             self.gap,
+            self.clearance,
             self.corner.name(),
             self.max_rows,
             self.close_after,
@@ -227,19 +231,15 @@ impl Default for Config {
             line_height: 1.5,
             width: 460.0,
             gap: 14.0,
+            clearance: 36.0,
             corner: Corner::BottomRight,
             max_rows: 6,
             close_after: 5.0,
             watch: true,
             terminal: "kitty".to_owned(),
-            background: Swatch::parse("#14161a").unwrap(),
-            background_opacity: 0.96,
-            border: Swatch::parse("#ffffff26").unwrap(),
-            border_width: 1.0,
             text: Swatch::parse("#ffffff").unwrap(),
             muted: Swatch::parse("#ffffff99").unwrap(),
             accent: Swatch::parse("#82aaff").unwrap(),
-            selection: Swatch::parse("#ffffff14").unwrap(),
             shadow_color: Swatch::parse("#000000").unwrap(),
             shadow: Shadow::default(),
         }
@@ -421,6 +421,7 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                 "line_height" => config.line_height = number(&ctx, root, "line_height")?,
                 "width" => config.width = number(&ctx, root, "width")?,
                 "gap" => config.gap = number(&ctx, root, "gap")?,
+                "clearance" => config.clearance = number(&ctx, root, "clearance")?,
                 "close_after" => config.close_after = number(&ctx, root, "close_after")?,
                 "max_rows" => {
                     let value: Option<f64> = root.get("max_rows").catch(&ctx).map_err(failed)?;
@@ -440,26 +441,14 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     for key in value.keys::<String>() {
                         let key = key.catch(&ctx).map_err(failed)?;
                         match key.as_str() {
-                            "background" => config.background = swatch(&ctx, value, "background")?,
                             "text" => config.text = swatch(&ctx, value, "text")?,
                             "muted" => config.muted = swatch(&ctx, value, "muted")?,
                             "accent" => config.accent = swatch(&ctx, value, "accent")?,
-                            "selection" => config.selection = swatch(&ctx, value, "selection")?,
-                            "border" => config.border = swatch(&ctx, value, "border")?,
                             "shadow" => config.shadow_color = swatch(&ctx, value, "shadow")?,
-                            "opacity" => {
-                                let alpha = number(&ctx, value, "opacity")?;
-                                if !(0.0..=1.0).contains(&alpha) {
-                                    return Err(say(format!(
-                                        "`colors.opacity` is {alpha}: between 0 and 1"
-                                    )));
-                                }
-                                config.background_opacity = alpha;
-                            }
                             _ => {
                                 return Err(say(format!(
-                                    "`colors.{key}` is not a setting (background, opacity, \
-                                     text, muted, accent, selection, border, shadow)"
+                                    "`colors.{key}` is not a setting (text, muted, \
+                                     accent, shadow)"
                                 )));
                             }
                         }
@@ -495,7 +484,7 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                 other => {
                     return Err(say(format!(
                         "`{other}` is not a setting (prompt, font, font_size, line_height, \
-                         width, gap, corner, max_rows, close_after, watch, terminal, colors, \
+                         width, gap, clearance, corner, max_rows, close_after, watch, \
                          shadow)"
                     )));
                 }
@@ -588,7 +577,7 @@ mod tests {
         let config = parse(
             "export default { prompt: 'run ', corner: 'top_left', font_size: 20, \
              max_rows: 3, close_after: 0, watch: false, terminal: 'foot', \
-             colors: { background: '#000c', text: '#fff', opacity: 0.5 }, \
+             colors: { text: '#fff' }, \
              shadow: { blur: 0, offset: 2, opacity: 0.5 } }",
         )
         .unwrap();
@@ -599,8 +588,6 @@ mod tests {
         assert_eq!(config.close_after, 0.0);
         assert!(!config.watch);
         assert_eq!(config.terminal, "foot");
-        assert_eq!(config.background, Swatch::parse("#000c").unwrap());
-        assert_eq!(config.background_opacity, 0.5);
         assert_eq!(config.shadow.blur, 0.0);
         assert_eq!(config.shadow.offset, 2.0);
         assert_eq!(config.shadow.opacity, 0.5);

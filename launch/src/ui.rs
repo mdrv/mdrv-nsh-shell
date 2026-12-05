@@ -41,14 +41,27 @@ pub(crate) fn window(
     entries: Memo<Vec<Entry>>,
 ) -> AnyElement {
     let id = format!("launch-{:?}", display.id);
+    let config_now = config.get_untracked();
     window_el()
         .id(id)
         .kind(WindowKind::Panel)
         .display(display.id)
+        // A fixed height: the compositor never resizes the surface when
+        // the list grows or shrinks, so nothing on the screen shifts —
+        // the rows grow downward toward a field that holds its place.
+        .default_size(size(px(config_now.width), px(box_height(&config_now))))
         .attributes(move || attributes(&config.get(), open.get()))
         .open(move || open.get())
         .content(move || box_of(&config.get(), open, query, selected, entries))
         .into_element()
+}
+
+/// The window's height from the settings: the padding top and bottom,
+/// `max_rows` rows of results, the gap, and the line being typed at —
+/// with a little slack, since the field's own height is the platform's.
+fn box_height(config: &Config) -> f32 {
+    let row = config.font_size * config.line_height + 8.0;
+    12.0 + 12.0 + 2.0 + config.max_rows as f32 * row + 24.0 + 8.0
 }
 
 /// The window's layer-shell attributes: a panel in `corner`, `gap` from
@@ -57,7 +70,10 @@ pub(crate) fn window(
 fn attributes(config: &Config, open: bool) -> WindowAttributes {
     let mut attributes = WindowAttributes::default();
     attributes.screen_anchor = Some(Some(anchor(config.corner)));
-    attributes.screen_margin = Some(Some(size(px(config.gap), px(config.gap))));
+    attributes.screen_margin = Some(Some(size(
+        px(config.gap),
+        px(config.gap + config.clearance),
+    )));
     attributes.exclusive_zone = Some(WindowExclusiveZone::Ignore);
     attributes.layer_keyboard = Some(if open {
         WindowLayerKeyboard::Exclusive
@@ -78,11 +94,16 @@ fn box_of(
     entries: Memo<Vec<Entry>>,
 ) -> AnyElement {
     let config = Arc::new(config.clone());
+    let corner_low = config.corner.is_bottom();
+    let window = config.max_rows;
     let rows = {
         let config = config.clone();
         let list = dynamic(move || {
             let shown = entries.get();
-            let holding = selected.get().min(shown.len().saturating_sub(1));
+            // The keys hold a row of the window that shows — never one
+            // scrolled out of the `max_rows` window.
+            let held = shown.len().min(config.max_rows);
+            let holding = selected.get().min(held.saturating_sub(1));
             shown
                 .iter()
                 .take(config.max_rows)
@@ -93,78 +114,133 @@ fn box_of(
         view().flex_col().child(list).into_element()
     };
 
-    let field = {
-        let submit = config.clone();
-        input()
-            .value(query)
-            .on_change(move |word: &str| {
-                query.set(word.to_owned());
-                selected.set(0);
-            })
-            .on_submit(move |_: &str| accept(&submit, open, selected, entries))
-            .font_family(config.font.clone())
-            .text_size(px(config.font_size))
-            .text_color(flat(config.text.color))
-            .flex_1()
-            .min_w(px(0.0))
-            .into_element()
+    let submit = config.clone();
+    let field = input()
+        .value(query)
+        .on_change(move |word: &str| {
+            query.set(word.to_owned());
+            // The keys' first hold sits on the row nearest the line
+            // being typed at — the list's last from a low corner.
+            selected.set(if corner_low {
+                entries.get_untracked().len().min(window).saturating_sub(1)
+            } else {
+                0
+            });
+        })
+        .on_submit(move |_: &str| accept(&submit, open, selected, entries))
+        // The field takes the keyboard once the box shows; without it
+        // the keys reach the app and land nowhere (a global `on_key`
+        // still hears them — Escape works — but nothing to type in).
+        .auto_focus(true)
+        .font_family(config.font.clone())
+        .text_size(px(config.font_size))
+        // The entry draws its own words, and a GTK entry knows no text
+        // shadow — so its words go unseen and a shadowed copy of them,
+        // drawn with the launcher's own texts, speaks in their place.
+        // The caret keeps the text's color.
+        .text_color(flat(Color::TRANSPARENT))
+        .caret_color(Hsla::from(config.text.color))
+        // A height of its own line: left unbounded in this unconstrained
+        // column the field measures enormous, and the text rides its top
+        // — out of the window, never painted.
+        .h(px(config.font_size * config.line_height))
+        .w_full();
+    let field = if config.corner.is_right() {
+        field.text_right()
+    } else {
+        field
+    };
+    // The field lies over the line's whole row, so its caret lands
+    // where the seen words end; its own words are the unseen ones.
+    let field = field.absolute().into_element();
+
+    // The seen words of the field: the query, with the shadow, in the
+    // row's flow — the row packs it against the corner's edge, the
+    // prompt rides just before it, and the words grow inward as typed.
+    let ghost = {
+        let config = config.clone();
+        let right = config.corner.is_right();
+        dynamic(move || {
+            let words = text(query.get().to_owned())
+                .font_family(config.font.clone())
+                .text_size(px(config.font_size))
+                .line_height(LineHeight::Multiple(config.line_height))
+                .number_of_lines(1)
+                .min_w(px(0.0))
+                .truncate()
+                .text_color(flat(config.text.color))
+                .text_shadow([shadow_of(&config)]);
+            let words = if right { words.text_right() } else { words };
+            words.into_element()
+        })
     };
 
     let prompt = line(&config.prompt, config.muted.color, &config);
-    view()
+    let input_line = view()
+        .flex_row()
+        // Full width, so a right-hand corner's `justify_end` has room to
+        // pack the prompt and the field against that edge.
+        .w_full()
+        .items_center()
+        .gap(px(8.0))
+        .child(prompt)
+        .child(ghost)
+        .child(field);
+    let input_line = if config.corner.is_right() {
+        input_line.justify_end()
+    } else {
+        input_line
+    };
+    // The box itself is nothing — no fill, no edge — only the words,
+    // carried by their shadow over whatever is on the screen. It fills
+    // the window's fixed height and spreads: the rows at the top, the
+    // line being typed at at the bottom, wherever the list ends.
+    // A low corner packs the whole stack — list, then the line being
+    // typed at — against the window's bottom edge; a high one leaves it
+    // at the top. The list grows toward the typed line either way.
+    let anchored_low = config.corner.is_bottom();
+    let box_view = view()
         .w(px(config.width))
+        .h_full()
         .flex_col()
         .p(px(12.0))
-        .gap(px(2.0))
-        .rounded(px(6.0))
         .select_none()
-        .bg(covered(config.background.color, config.background_opacity))
-        .border(px(config.border_width))
-        .border_color(flat(config.border.color))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(prompt)
-                .child(field)
-                .into_element(),
-        )
         .child(rows)
-        .into_element()
+        .child(input_line.into_element());
+    let box_view = if anchored_low {
+        box_view.justify_end()
+    } else {
+        box_view
+    };
+    box_view.into_element()
 }
 
 /// One row of matches: the application's name, plain text with the
-/// shadow the settings give it. The row the keys hold gets the selection
-/// wash and the accent.
+/// shadow the settings give it. The row the keys hold speaks in the
+/// accent. A right-hand corner hugs its words to that edge.
 fn row(config: &Config, entry: &Entry, holding: bool) -> AnyElement {
     let color = if holding {
         config.accent.color
     } else {
         config.text.color
     };
-    view()
+    let row = view()
         .flex_row()
-        .rounded(px(4.0))
         .px(px(8.0))
         .py(px(4.0))
-        .bg(flat(if holding {
-            config.selection.color
-        } else {
-            Color::TRANSPARENT
-        }))
-        .child(line(&entry.name, color, config))
-        .into_element()
+        .child(line(&entry.name, color, config));
+    if config.corner.is_right() {
+        row.justify_end()
+    } else {
+        row
+    }
+    .into_element()
 }
 
 /// One line of the launcher's text: the settings' face, size, line and
-/// shadow — the shadow (black, under white words) is what keeps the text
-/// readable over any wallpaper.
+/// shadow. A right-hand corner hugs its words to that edge.
 fn line(content: &str, color: Color, config: &Config) -> AnyElement {
-    let shadow = config.shadow;
-    let mut ink = Hsla::from(config.shadow_color.color);
-    ink.a *= shadow.opacity;
-    text(content.to_owned())
+    let line = text(content.to_owned())
         .font_family(config.font.clone())
         .text_size(px(config.font_size))
         .line_height(LineHeight::Multiple(config.line_height))
@@ -172,13 +248,27 @@ fn line(content: &str, color: Color, config: &Config) -> AnyElement {
         .min_w(px(0.0))
         .truncate()
         .text_color(flat(color))
-        .text_shadow([TextShadow {
-            color: Color::from(ink),
-            offset_x: px(shadow.offset),
-            offset_y: px(shadow.offset),
-            radius: px(shadow.blur),
-        }])
-        .into_element()
+        .text_shadow([shadow_of(config)]);
+    if config.corner.is_right() {
+        line.text_right()
+    } else {
+        line
+    }
+    .into_element()
+}
+
+/// The text's shadow from the settings: dark ink under the words, so
+/// they stay readable over any wallpaper.
+fn shadow_of(config: &Config) -> TextShadow {
+    let shadow = config.shadow;
+    let mut ink = Hsla::from(config.shadow_color.color);
+    ink.a *= shadow.opacity;
+    TextShadow {
+        color: Color::from(ink),
+        offset_x: px(shadow.offset),
+        offset_y: px(shadow.offset),
+        radius: px(shadow.blur),
+    }
 }
 
 /// A settings color, the same on both sides of the theme: the launcher
@@ -191,23 +281,15 @@ fn flat(color: Color) -> AdaptiveColor {
     }
 }
 
-/// `color` at `opacity`: the box's own see-through.
-fn covered(color: Color, opacity: f32) -> AdaptiveColor {
-    let mut same = Hsla::from(color);
-    same.a *= opacity;
-    AdaptiveColor {
-        light: same,
-        dark: same,
-    }
-}
-
 /// Runs the row the keys hold and puts the launcher away.
 fn accept(config: &Config, open: Signal<bool>, selected: Signal<usize>, entries: Memo<Vec<Entry>>) {
     let shown = entries.get_untracked();
-    if shown.is_empty() {
+    // The keys hold a row of the window that shows, not the whole list.
+    let held = shown.len().min(config.max_rows);
+    if held == 0 {
         return;
     }
-    let entry = &shown[selected.get_untracked().min(shown.len() - 1)];
+    let entry = &shown[selected.get_untracked().min(held - 1)];
     if let Err(e) = crate::apps::run(entry, &config.terminal) {
         log::error!("running {}: {e}", entry.name);
         return;

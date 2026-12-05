@@ -2989,6 +2989,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mdrv-launch"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "env_logger",
+ "log",
+ "nsh-bundler",
+ "nsh-core",
+ "nsh-engine",
+ "nsh-platform-linux",
+ "nsh-testing",
+ "quickjs-jit",
+ "tempfile",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

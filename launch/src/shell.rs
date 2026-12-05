@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 use nsh_core::{
     desktop::{QuitMode, set_quit_mode},
-    element::{ElementRef, desktop as desktop_el, effect, element_ref},
+    element::{desktop as desktop_el, effect},
     prelude::*,
 };
 
@@ -38,7 +38,6 @@ pub fn Launch() -> impl IntoElement {
     let generation = signal(0_u64);
     let all = signal(apps::scan());
     let entries = computed(move || apps::filter(&query.get(), &all.get()));
-    let input: ElementRef = element_ref();
 
     // A fresh open: an empty query from the top, and the applications as
     // they are now (one may have been installed since).
@@ -47,7 +46,18 @@ pub fn Launch() -> impl IntoElement {
             return;
         }
         query.set(String::new());
-        selected.set(0);
+        // The keys' first hold sits on the row nearest the typed line —
+        // the shown window's last from a low corner.
+        let settings = config.get_untracked();
+        selected.set(if settings.corner.is_bottom() {
+            entries
+                .get_untracked()
+                .len()
+                .min(settings.max_rows)
+                .saturating_sub(1)
+        } else {
+            0
+        });
         all.set(apps::scan());
     });
 
@@ -59,13 +69,15 @@ pub fn Launch() -> impl IntoElement {
             return;
         }
         let (selected, entries, open) = (selected, entries, open);
+        // The keys hold a row of the window that shows, not the list.
+        let window = config.get_untracked().max_rows;
         on_key_with(
             "down",
             KeyOptions {
                 repeat: true,
                 ..Default::default()
             },
-            move |_| step(&selected, 1, &entries),
+            move |_| step(&selected, 1, &entries, window),
         );
         on_key_with(
             "up",
@@ -73,16 +85,9 @@ pub fn Launch() -> impl IntoElement {
                 repeat: true,
                 ..Default::default()
             },
-            move |_| step(&selected, -1, &entries),
+            move |_| step(&selected, -1, &entries, window),
         );
         on_key_with("escape", KeyOptions::default(), move |_| open.set(false));
-        // The field exists once the window has mapped; a beat, then the
-        // typing lands in it without a click.
-        let input = input;
-        spawn(async move {
-            timer(Duration::from_millis(60)).await;
-            input.focus();
-        });
     });
 
     // Left alone, the launcher puts itself away: every change of the
@@ -170,8 +175,8 @@ pub fn Launch() -> impl IntoElement {
 }
 
 /// Moves the held row by `step`, around the ends the way `tofi` cycles.
-fn step(selected: &Signal<usize>, step: isize, entries: &Memo<Vec<apps::Entry>>) {
-    let count = entries.get_untracked().len();
+fn step(selected: &Signal<usize>, step: isize, entries: &Memo<Vec<apps::Entry>>, window: usize) {
+    let count = entries.get_untracked().len().min(window);
     if count == 0 {
         return;
     }
