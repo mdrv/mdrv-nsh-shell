@@ -18,7 +18,7 @@
 //! lists, run through a line of the settings when picked — by
 //! `mdrv-launch toggle <menu>`. A `/` typed first swaps the rows for the
 //! sources themselves, and naming one switches to it; Backspace on an
-//! empty line comes back to the applications.
+//! empty line puts the launcher away.
 //!
 //! While the keys hold a row that shows something — a menu row's
 //! picture, an entry's or a window's theme icon — it draws in a window

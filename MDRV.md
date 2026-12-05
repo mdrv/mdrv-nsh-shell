@@ -120,7 +120,7 @@ default, `windows` when the compositor's socket was found, and every
 `menus.<name>` of the settings — share one shape: a prompt, rows of
 label, detail and keywords, and a deed. `toggle` and `show` may name
 one (`mdrv-launch toggle windows`); `/` typed in the box lists them
-all; Backspace on an empty line walks back to `apps`. Every word of a
+all; Backspace on an empty line puts the box away. Every word of a
 query must be found — a prefix outranks a word's start, that a
 substring, that letters in order — and the search reads the label, the
 detail and the keywords alike. The windows source lists the mapped
