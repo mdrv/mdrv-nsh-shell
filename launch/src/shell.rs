@@ -7,6 +7,7 @@ use std::{sync::Arc, time::Duration};
 use nsh_core::{
     desktop::{QuitMode, set_quit_mode},
     element::{desktop as desktop_el, effect},
+    keymap::When,
     prelude::*,
 };
 
@@ -87,7 +88,16 @@ pub fn Launch() -> impl IntoElement {
             },
             move |_| step(&selected, -1, &entries, window),
         );
-        on_key_with("escape", KeyOptions::default(), move |_| open.set(false));
+        // Always: the field would otherwise take Escape first (a text
+        // line uses it), and the box would want two presses to leave.
+        on_key_with(
+            "escape",
+            KeyOptions {
+                when: When::Always,
+                ..Default::default()
+            },
+            move |_| open.set(false),
+        );
     });
 
     // Left alone, the launcher puts itself away: every change of the

@@ -19,6 +19,8 @@
 //!   corner: "bottom_right",    // bottom_left | top_right | top_left too
 //!   max_rows: 6,               // rows of results shown at once
 //!   close_after: 5,            // s of no typing before it closes; 0 never
+//!   caret: 4,                  // pt between the typing caret and the words
+//!                              // it follows; `false` hides the caret
 //!   watch: true,               // apply a change of the file while it runs
 //!   terminal: "kitty",         // runs entries that ask for a terminal
 //!   colors: {
@@ -180,6 +182,9 @@ pub(crate) struct Config {
     /// How long the launcher waits, without a key, before it closes;
     /// 0 stays open until told.
     pub(crate) close_after: f32,
+    /// The typing caret: how many points it stands past the words it
+    /// follows; `None` (the file's `caret: false`) hides it.
+    pub(crate) caret: Option<f32>,
     /// Whether a change of the file applies while the launcher runs. Read
     /// when the launcher starts; `mdrv-launch reload` applies the file
     /// either way.
@@ -203,7 +208,7 @@ impl Config {
     pub(crate) fn describe(&self) -> String {
         format!(
             "{}, {} pt {} at {}, {} pt from the screen's edge with {} pt of the strip kept \
-             clear, the {} corner, {} rows, {}s of quiet, {}",
+             clear, the {} corner, {} rows, {}s of quiet, {}, {}",
             self.prompt,
             self.font_size,
             self.font,
@@ -213,6 +218,10 @@ impl Config {
             self.corner.name(),
             self.max_rows,
             self.close_after,
+            match self.caret {
+                Some(gap) => format!("a caret {gap} pt from the words"),
+                None => "no caret".to_owned(),
+            },
             if self.watch {
                 "the file watched"
             } else {
@@ -235,6 +244,7 @@ impl Default for Config {
             corner: Corner::BottomRight,
             max_rows: 6,
             close_after: 5.0,
+            caret: Some(4.0),
             watch: true,
             terminal: "kitty".to_owned(),
             text: Swatch::parse("#ffffff").unwrap(),
@@ -423,6 +433,32 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                 "gap" => config.gap = number(&ctx, root, "gap")?,
                 "clearance" => config.clearance = number(&ctx, root, "clearance")?,
                 "close_after" => config.close_after = number(&ctx, root, "close_after")?,
+                "caret" => {
+                    let value: Value = root.get("caret").catch(&ctx).map_err(failed)?;
+                    config.caret = match value.type_of() {
+                        rquickjs::Type::Bool => {
+                            let on: bool = root.get("caret").catch(&ctx).map_err(failed)?;
+                            if on {
+                                return Err(say(
+                                    "`caret` is true: a number of points, or false".to_owned()
+                                ));
+                            }
+                            None
+                        }
+                        rquickjs::Type::Int | rquickjs::Type::Float => {
+                            let gap = number(&ctx, root, "caret")?;
+                            if gap < 0.0 {
+                                return Err(say(format!("`caret` is {gap}: not below 0")));
+                            }
+                            Some(gap)
+                        }
+                        _ => {
+                            return Err(say(
+                                "`caret` is not a number of points or false".to_owned()
+                            ));
+                        }
+                    };
+                }
                 "max_rows" => {
                     let value: Option<f64> = root.get("max_rows").catch(&ctx).map_err(failed)?;
                     let rows = value.ok_or_else(|| say("`max_rows` is missing".to_owned()))?;
@@ -569,6 +605,7 @@ mod tests {
         assert_eq!(config.corner, Corner::BottomRight);
         assert_eq!(config.max_rows, 6);
         assert_eq!(config.close_after, 5.0);
+        assert_eq!(config.caret, Some(4.0));
         assert!(config.watch);
     }
 
@@ -586,11 +623,23 @@ mod tests {
         assert_eq!(config.font_size, 20.0);
         assert_eq!(config.max_rows, 3);
         assert_eq!(config.close_after, 0.0);
+        assert_eq!(config.caret, Some(4.0));
         assert!(!config.watch);
         assert_eq!(config.terminal, "foot");
         assert_eq!(config.shadow.blur, 0.0);
         assert_eq!(config.shadow.offset, 2.0);
         assert_eq!(config.shadow.opacity, 0.5);
+    }
+
+    #[test]
+    fn the_caret_is_a_gap_or_is_gone() {
+        let config = parse("export default { caret: 8 }").unwrap();
+        assert_eq!(config.caret, Some(8.0));
+        let config = parse("export default { caret: false }").unwrap();
+        assert_eq!(config.caret, None);
+        assert!(parse("export default { caret: true }").is_err());
+        assert!(parse("export default { caret: -1 }").is_err());
+        assert!(parse("export default { caret: 'wide' }").is_err());
     }
 
     #[test]

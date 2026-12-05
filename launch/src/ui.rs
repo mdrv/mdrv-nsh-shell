@@ -144,15 +144,19 @@ fn box_of(
         // column the field measures enormous, and the text rides its top
         // — out of the window, never painted.
         .h(px(config.font_size * config.line_height))
-        .w_full();
-    let field = if config.corner.is_right() {
-        field.text_right()
-    } else {
-        field
-    };
-    // The field lies over the line's whole row, so its caret lands
-    // where the seen words end; its own words are the unseen ones.
-    let field = field.absolute().into_element();
+        // Its own words end where the setting's caret stands: past the
+        // seen ones, so the caret (which follows them) does too.
+        .text_right()
+        .caret(config.caret.is_some());
+    // The field lies over the seen words and reaches one caret's reach
+    // past them — into the box's padding, where a caret may stand.
+    let field = field
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(px(0.0))
+        .right(px(-config.caret.unwrap_or(0.0)))
+        .into_element();
 
     // The seen words of the field: the query, with the shadow, in the
     // row's flow — the row packs it against the corner's edge, the
@@ -179,13 +183,15 @@ fn box_of(
     let input_line = view()
         .flex_row()
         // Full width, so a right-hand corner's `justify_end` has room to
-        // pack the prompt and the field against that edge.
+        // pack the prompt and the words against that edge.
         .w_full()
         .items_center()
         .gap(px(8.0))
         .child(prompt)
-        .child(ghost)
-        .child(field);
+        // The holder hugs the seen words; the field lies over it, so
+        // both share one box and the caret lands at their end, however
+        // wide the prompt before them is.
+        .child(view().flex_row().items_center().child(ghost).child(field));
     let input_line = if config.corner.is_right() {
         input_line.justify_end()
     } else {

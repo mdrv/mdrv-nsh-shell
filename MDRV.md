@@ -102,7 +102,7 @@ runtime directory). One layer window in a configurable corner (bottom
 right by default), keyboard exclusive while open, closed by Escape, by
 the bind, and after `close_after` seconds without typing. Its settings
 live at `~/.config/mdrv-launch/config.ts` (prompt, font, colors, corner,
-rows, idle, terminal), watched like the bar's.
+rows, idle, caret, terminal), watched like the bar's.
 
 Two facts the next change should not relearn: closing the box quits
 Linux apps by default, so the root sets `QuitMode::Explicit` — the
