@@ -286,15 +286,41 @@ impl Hyprland {
     /// (`hl.dsp.focus`), since the instance would take the string form
     /// for a Lua expression it cannot read.
     pub async fn focus_window(&self, address: impl fmt::Display) -> Result<(), Error> {
+        self.dispatch(format_args!("{}", self.focus_line(address)))
+            .await
+    }
+
+    /// Sends the focus and comes back at once: the request runs on a
+    /// thread of its own, for a caller that closes what it was doing in
+    /// the same turn — an engine task spawned under it would be taken
+    /// before its first poll, and the window would keep its place. A
+    /// refusal or a lost compositor is only logged.
+    pub fn focus_window_detached(&self, address: impl fmt::Display) {
+        let command = format!("dispatch {}", self.focus_line(address));
+        let sockets = self.inner.sockets.clone();
+        std::thread::Builder::new()
+            .name("mdrv-launch-focus".to_owned())
+            .spawn(move || match ipc::request(&sockets, &command) {
+                Ok(answer) => {
+                    if let Err(e) = accepted(&answer, command) {
+                        log::error!("focusing a window: {e}");
+                    }
+                }
+                Err(e) => log::error!("focusing a window: {e}"),
+            })
+            .map_err(|e| log::error!("the focus's thread: {e}"))
+            .ok();
+    }
+
+    /// The dispatch line the focus of `address` goes as: `focuswindow
+    /// address:…` on a Hyprlang instance, `hl.dsp.focus({ window = … })`
+    /// on a Lua one.
+    fn focus_line(&self, address: impl fmt::Display) -> String {
         let target = format!("address:{address}");
         match self.inner.provider {
-            ipc::Provider::Hyprlang => self.dispatch(format_args!("focuswindow {target}")).await,
+            ipc::Provider::Hyprlang => format!("focuswindow {target}"),
             ipc::Provider::Lua => {
-                self.dispatch(format_args!(
-                    "hl.dsp.focus({{ window = {} }})",
-                    ipc::lua_quote(&target)
-                ))
-                .await
+                format!("hl.dsp.focus({{ window = {} }})", ipc::lua_quote(&target))
             }
         }
     }

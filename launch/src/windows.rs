@@ -5,7 +5,6 @@
 
 use std::rc::Rc;
 
-use nsh_core::prelude::*;
 use nsh_hyprland::{Client, Hyprland};
 
 use crate::{
@@ -70,12 +69,11 @@ impl Source for Windows {
         {
             return true;
         }
-        let (hypr, address) = (Rc::clone(&self.hypr), address.clone());
-        spawn(async move {
-            if let Err(e) = hypr.focus_window(address).await {
-                log::error!("focusing a window: {e}");
-            }
-        });
+        // The dispatch goes on a thread of its own: a task of the engine's
+        // spawned under this listener is taken by the box's closing in the
+        // same turn — it is never polled — and the window would keep its
+        // place.
+        self.hypr.focus_window_detached(address);
         true
     }
 }
