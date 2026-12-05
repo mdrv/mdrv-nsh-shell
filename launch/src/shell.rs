@@ -114,17 +114,19 @@ pub fn Launch() -> impl IntoElement {
             return;
         }
         let shown = rows.get();
-        let held = shown.len().min(state.config.get().max_rows);
-        let preview = held.checked_sub(1).and_then(|last| {
-            let preview = shown[state.selected.get().min(last)].preview.clone();
-            // An svg theme icon would draw nothing: no icon, no window.
-            match preview {
-                Some(Preview::Icon(name)) => nsh_tray::model::theme_icon(name.trim(), None, 96)
-                    .filter(|path| path.extension().is_none_or(|extension| extension != "svg"))
-                    .map(|_| Preview::Icon(name)),
-                other => other,
-            }
-        });
+        if shown.is_empty() {
+            state.held.set(None);
+            return;
+        }
+        let held = state.selected.get().min(shown.len() - 1);
+        let preview = shown[held].preview.clone();
+        // An svg theme icon would draw nothing: no icon, no window.
+        let preview = match preview {
+            Some(Preview::Icon(name)) => nsh_tray::model::theme_icon(name.trim(), None, 96)
+                .filter(|path| path.extension().is_none_or(|extension| extension != "svg"))
+                .map(|_| Preview::Icon(name)),
+            other => other,
+        };
         state.held.set(preview);
     });
 
@@ -142,7 +144,6 @@ pub fn Launch() -> impl IntoElement {
         // `Always`: the field holds the focus, and an arrow is a key a
         // text line "edits" with (`When::Auto` would never fire).
         let low = state.config.get().corner.is_bottom();
-        let window = state.config.get_untracked().max_rows;
         let selected = state.selected;
         on_key_with(
             "down",
@@ -151,7 +152,7 @@ pub fn Launch() -> impl IntoElement {
                 repeat: true,
                 ..Default::default()
             },
-            move |_| step(&selected, if low { -1 } else { 1 }, &rows, window),
+            move |_| step(&selected, if low { -1 } else { 1 }, &rows),
         );
         on_key_with(
             "up",
@@ -160,7 +161,7 @@ pub fn Launch() -> impl IntoElement {
                 repeat: true,
                 ..Default::default()
             },
-            move |_| step(&selected, if low { 1 } else { -1 }, &rows, window),
+            move |_| step(&selected, if low { 1 } else { -1 }, &rows),
         );
         // Always: the field would otherwise take Escape first (a text
         // line uses it), and the box would want two presses to leave.
@@ -335,8 +336,7 @@ fn enter(state: &State, name: &str) {
     state.active.set(source.name().to_owned());
     state.query.set(String::new());
     source.opened();
-    let window = state.config.get_untracked().max_rows;
-    let shown = untracked(|| source.rows("")).len().min(window);
+    let shown = untracked(|| source.rows("")).len();
     state
         .selected
         .set(source.opening_hold().min(shown.saturating_sub(1)));
@@ -347,12 +347,10 @@ fn enter(state: &State, name: &str) {
 /// becomes the active one — and puts the box away when it is done.
 pub(crate) fn accept(state: State, rows: Memo<Vec<Row>>) {
     let shown = rows.get_untracked();
-    // The keys hold a rank of the window that shows, not the whole list.
-    let held = shown.len().min(state.config.get_untracked().max_rows);
-    if held == 0 {
+    if shown.is_empty() {
         return;
     }
-    let row = &shown[state.selected.get_untracked().min(held - 1)];
+    let row = &shown[state.selected.get_untracked().min(shown.len() - 1)];
     match &row.deed {
         Deed::Switch(name) => enter(&state, name),
         Deed::None => {}
@@ -373,8 +371,8 @@ pub(crate) fn accept(state: State, rows: Memo<Vec<Row>>) {
 
 /// Moves the held rank by `step`, around the ends the way `tofi` cycles.
 /// The keys hold a rank of the window that shows, not the whole list.
-fn step(selected: &Signal<usize>, step: isize, rows: &Memo<Vec<Row>>, window: usize) {
-    let count = rows.get_untracked().len().min(window);
+fn step(selected: &Signal<usize>, step: isize, rows: &Memo<Vec<Row>>) {
+    let count = rows.get_untracked().len();
     if count == 0 {
         return;
     }

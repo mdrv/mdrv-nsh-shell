@@ -169,9 +169,9 @@ source — points the field again.
 
 The corner rules: a low corner packs the whole stack — list, then the
 typed line — against the window's bottom edge and the keys' first hold
-sits on that window's last row; `selected` indexes the rows that show
-(`max_rows`), never the whole scan, so what the highlight names is
-what Enter launches. And the typed words are drawn twice: a GTK entry
+sits on that window's last row; `selected` indexes the whole scan,
+over a window of `max_rows` rows that rolls along as the keys move,
+so what the highlight names is what Enter launches. And the typed words are drawn twice: a GTK entry
 knows no text shadow (the platform input quietly ignores
 `textShadow`), so the field's own words go unseen and a shadowed copy
 in the row's flow speaks in their place — the prompt rides just

@@ -182,17 +182,29 @@ fn box_of(config: &Config, state: State, rows: Memo<Vec<Row>>) -> AnyElement {
         let config = config.clone();
         let list = dynamic(move || {
             let shown = rows.get();
-            // The keys hold a rank of the list — the best match is the
-            // first — and the window that shows is its `max_rows` ranks.
-            // A low corner paints those bottom-up, so the rank the keys
-            // hold always sits nearest the line being typed at.
-            let held = shown.len().min(config.max_rows);
-            let holding = selected.get().min(held.saturating_sub(1));
-            (0..held)
-                .map(|at| {
-                    let rank = if corner_low { held - 1 - at } else { at };
-                    row(&config, &shown[rank], rank == holding)
-                })
+            // The keys hold the whole list — the best match is the
+            // first — and the box shows `max_rows` of them, rolling its
+            // window along: on a low corner the held rank climbs from
+            // the typed line and the window follows it up, on a high
+            // one it walks down from it. Either way the rank the keys
+            // hold stays in the window.
+            let holding = selected.get().min(shown.len().saturating_sub(1));
+            let first = if corner_low {
+                holding.saturating_sub(config.max_rows.saturating_sub(1))
+            } else {
+                holding
+            };
+            let last = (first + config.max_rows).min(shown.len());
+            // Bottom-up: the window's first rank paints nearest the
+            // typed line, its last one farthest from it.
+            let ranks: Vec<usize> = if corner_low {
+                (first..last).rev().collect()
+            } else {
+                (first..last).collect()
+            };
+            ranks
+                .iter()
+                .map(|rank| row(&config, &shown[*rank], *rank == holding))
                 .collect::<Vec<_>>()
         });
         // The list is the box's width, not its widest row's: a long row
