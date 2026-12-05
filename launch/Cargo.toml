@@ -1,0 +1,26 @@
+[package]
+name = "mdrv-launch"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+clap = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
+nsh-core = { workspace = true }
+nsh-bundler = { workspace = true }
+rquickjs = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { workspace = true }
+
+[dev-dependencies]
+nsh-engine = { workspace = true }
+nsh-testing = { workspace = true }
+tempfile = { workspace = true }
+
+[lints.rust]
+missing_docs = "warn"

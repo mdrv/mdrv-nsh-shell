@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "bar",
+    "launch",
     "crates/nsh-audio",
     "crates/nsh-dbus",
     "crates/nsh-hyprland",
