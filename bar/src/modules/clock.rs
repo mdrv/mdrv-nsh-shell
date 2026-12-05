@@ -408,7 +408,10 @@ pub(crate) fn calendar_window(
 /// which lies in the strip's window while the card lies in its own, each
 /// taken as the compositor laid it. Off the strip's edge (over a bottom
 /// strip, under a top one, right of a left one), its end at the clock's;
-/// where that side has no room, the overlay flips, as overlays do.
+/// where that side has no room, the overlay flips, as overlays do. The
+/// core holds a card whose window has not said where it lies — parked
+/// off the screen until the report comes — so the first frame it paints
+/// is a placed one.
 fn beside_clock(
     clock: ElementRef,
     side: Signal<Side>,
