@@ -16,8 +16,9 @@ use nsh_core::{
 };
 
 use crate::{
-    apps::Entry,
     config::{Config, Corner},
+    shell::{self, State},
+    source::Row,
 };
 
 /// The room a row of words keeps from the box's edge — the list's rows
@@ -37,16 +38,9 @@ pub(crate) fn anchor(corner: Corner) -> WindowAnchor {
 
 /// The launcher's window on `display`: attributes from the settings and
 /// the open state, content from the box.
-pub(crate) fn window(
-    display: &Display,
-    config: Signal<Arc<Config>>,
-    open: Signal<bool>,
-    query: Signal<String>,
-    selected: Signal<usize>,
-    entries: Memo<Vec<Entry>>,
-) -> AnyElement {
+pub(crate) fn window(display: &Display, state: State, rows: Memo<Vec<Row>>) -> AnyElement {
     let id = format!("launch-{:?}", display.id);
-    let config_now = config.get_untracked();
+    let config_now = state.config.get_untracked();
     window_el()
         .id(id)
         .kind(WindowKind::Panel)
@@ -55,9 +49,9 @@ pub(crate) fn window(
         // the list grows or shrinks, so nothing on the screen shifts —
         // the rows grow downward toward a field that holds its place.
         .default_size(size(px(config_now.width), px(box_height(&config_now))))
-        .attributes(move || attributes(&config.get(), open.get()))
-        .open(move || open.get())
-        .content(move || box_of(&config.get(), open, query, selected, entries))
+        .attributes(move || attributes(&state.config.get(), state.open.get()))
+        .open(move || state.open.get())
+        .content(move || box_of(&state.config.get(), state, rows))
         .into_element()
 }
 
@@ -91,48 +85,47 @@ fn attributes(config: &Config, open: bool) -> WindowAttributes {
 
 /// The box: the prompt and the query on a line, the matches under them,
 /// each a plain row of text. Nothing else — the launcher is a run box.
-fn box_of(
-    config: &Config,
-    open: Signal<bool>,
-    query: Signal<String>,
-    selected: Signal<usize>,
-    entries: Memo<Vec<Entry>>,
-) -> AnyElement {
+fn box_of(config: &Config, state: State, rows: Memo<Vec<Row>>) -> AnyElement {
     let config = Arc::new(config.clone());
     let corner_low = config.corner.is_bottom();
-    let window = config.max_rows;
-    let rows = {
+    let selected = state.selected;
+    let list = {
         let config = config.clone();
         let list = dynamic(move || {
-            let shown = entries.get();
-            // The keys hold a row of the window that shows — never one
-            // scrolled out of the `max_rows` window.
+            let shown = rows.get();
+            // The keys hold a rank of the list — the best match is the
+            // first — and the window that shows is its `max_rows` ranks.
+            // A low corner paints those bottom-up, so the rank the keys
+            // hold always sits nearest the line being typed at.
             let held = shown.len().min(config.max_rows);
             let holding = selected.get().min(held.saturating_sub(1));
-            shown
-                .iter()
-                .take(config.max_rows)
-                .enumerate()
-                .map(|(at, entry)| row(&config, entry, at == holding))
+            (0..held)
+                .map(|at| {
+                    let rank = if corner_low { held - 1 - at } else { at };
+                    row(&config, &shown[rank], rank == holding)
+                })
                 .collect::<Vec<_>>()
         });
-        view().flex_col().child(list).into_element()
+        // The list is the box's width, not its widest row's: a long row
+        // (see `row`) then shrinks its label instead.
+        view()
+            .flex_col()
+            .w_full()
+            .min_w(px(0.0))
+            .child(list)
+            .into_element()
     };
 
-    let submit = config.clone();
     let field = input()
-        .value(query)
+        .value(state.query)
         .on_change(move |word: &str| {
-            query.set(word.to_owned());
-            // The keys' first hold sits on the row nearest the line
-            // being typed at — the list's last from a low corner.
-            selected.set(if corner_low {
-                entries.get_untracked().len().min(window).saturating_sub(1)
-            } else {
-                0
-            });
+            state.query.set(word.to_owned());
+            // Every change of what is typed starts the keys on the best
+            // match — the list's first rank, nearest the typed line
+            // wherever the corner paints it.
+            state.selected.set(0);
         })
-        .on_submit(move |_: &str| accept(&submit, open, selected, entries))
+        .on_submit(move |_: &str| shell::accept(state, rows))
         // The field takes the keyboard once the box shows; without it
         // the keys reach the app and land nowhere (a global `on_key`
         // still hears them — Escape works — but nothing to type in).
@@ -170,7 +163,7 @@ fn box_of(
         let config = config.clone();
         let right = config.corner.is_right();
         dynamic(move || {
-            let words = text(query.get().to_owned())
+            let words = text(state.query.get().to_owned())
                 .font_family(config.font.clone())
                 .text_size(px(config.font_size))
                 .line_height(LineHeight::Multiple(config.line_height))
@@ -184,7 +177,22 @@ fn box_of(
         })
     };
 
-    let prompt = line(&config.prompt, config.muted.color, &config);
+    // The active source's prompt: `run:` for the applications, a menu's
+    // own for it.
+    let prompt = {
+        let config = config.clone();
+        // A dynamic: the window's content is mounted once, so the prompt
+        // follows the active source only if it reads it for itself.
+        dynamic(move || {
+            let prompt = state
+                .sources
+                .get()
+                .get(&state.active.get())
+                .map(|source| source.prompt(&config))
+                .unwrap_or_default();
+            line(&prompt, config.muted.color, &config)
+        })
+    };
     let input_line = view()
         .flex_row()
         // Full width, so a right-hand corner's `justify_end` has room to
@@ -216,7 +224,7 @@ fn box_of(
         .flex_col()
         .p(px(12.0))
         .select_none()
-        .child(rows)
+        .child(list)
         .child(input_line.into_element());
     let box_view = if anchored_low {
         box_view.justify_end()
@@ -226,24 +234,49 @@ fn box_of(
     box_view.into_element()
 }
 
-/// One row of matches: the application's name, plain text with the
-/// shadow the settings give it. The row the keys hold speaks in the
-/// accent. A right-hand corner hugs its words to that edge.
-fn row(config: &Config, entry: &Entry, holding: bool) -> AnyElement {
+/// One row of the list: its label, plain text with the shadow the
+/// settings give it, and the words the source knows besides it — a
+/// window's workspace and class — in the muted color, before the label.
+/// The rank the keys hold speaks in the accent. A right-hand corner
+/// hugs its words to that edge.
+fn row(config: &Config, row: &Row, holding: bool) -> AnyElement {
     let color = if holding {
         config.accent.color
     } else {
         config.text.color
     };
-    let row = view()
+    // The label takes the room its detail leaves. A bare text never
+    // shrinks — its least width is its content's, whatever `min_w` says —
+    // so a view stands between: it is the one that shrinks, and the width
+    // it ends at (`max_w` on the words) is the box the truncation cuts at.
+    let label = view()
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
+        .child(line(&row.label, color, config))
+        .into_element();
+    let detail = row
+        .detail
+        .as_ref()
+        .map(|detail| kept(detail, config.muted.color, config));
+    // A row is the list's width, whatever it holds: a long label shrinks
+    // to the room its detail leaves, down to an ellipsis.
+    let view = view()
         .flex_row()
+        .items_center()
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(8.0))
         .px(px(ROW_PAD))
-        .py(px(4.0))
-        .child(line(&entry.name, color, config));
+        .py(px(4.0));
+    let view = match detail {
+        Some(detail) => view.child(detail),
+        None => view,
+    };
+    let view = view.child(label);
     if config.corner.is_right() {
-        row.justify_end()
+        view.justify_end()
     } else {
-        row
+        view
     }
     .into_element()
 }
@@ -251,6 +284,16 @@ fn row(config: &Config, entry: &Entry, holding: bool) -> AnyElement {
 /// One line of the launcher's text: the settings' face, size, line and
 /// shadow. A right-hand corner hugs its words to that edge.
 fn line(content: &str, color: Color, config: &Config) -> AnyElement {
+    words(content, color, config, false)
+}
+
+/// As [`line`], kept whole when the row it shares runs out of room: a
+/// long label gives way first.
+fn kept(content: &str, color: Color, config: &Config) -> AnyElement {
+    words(content, color, config, true)
+}
+
+fn words(content: &str, color: Color, config: &Config, kept: bool) -> AnyElement {
     let line = text(content.to_owned())
         .font_family(config.font.clone())
         .text_size(px(config.font_size))
@@ -260,12 +303,17 @@ fn line(content: &str, color: Color, config: &Config) -> AnyElement {
         .truncate()
         .text_color(flat(color))
         .text_shadow([shadow_of(config)]);
-    if config.corner.is_right() {
+    let line = if config.corner.is_right() {
         line.text_right()
     } else {
         line
-    }
-    .into_element()
+    };
+    let line = if kept {
+        line.flex_shrink_0()
+    } else {
+        line.max_w(relative(1.0))
+    };
+    line.into_element()
 }
 
 /// The text's shadow from the settings: dark ink under the words, so
@@ -290,20 +338,4 @@ fn flat(color: Color) -> AdaptiveColor {
         light: same,
         dark: same,
     }
-}
-
-/// Runs the row the keys hold and puts the launcher away.
-fn accept(config: &Config, open: Signal<bool>, selected: Signal<usize>, entries: Memo<Vec<Entry>>) {
-    let shown = entries.get_untracked();
-    // The keys hold a row of the window that shows, not the whole list.
-    let held = shown.len().min(config.max_rows);
-    if held == 0 {
-        return;
-    }
-    let entry = &shown[selected.get_untracked().min(held - 1)];
-    if let Err(e) = crate::apps::run(entry, &config.terminal) {
-        log::error!("running {}: {e}", entry.name);
-        return;
-    }
-    open.set(false);
 }

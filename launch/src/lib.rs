@@ -11,9 +11,18 @@
 //! again. Left alone it closes itself after a moment of no typing (five
 //! seconds unless the settings say otherwise).
 //!
-//! `shell` owns the window, `config` the settings file
-//! (`~/.config/mdrv-launch/config.ts`), `apps` the desktop entries, `ui`
-//! the look, and `ipc` the command socket (`mdrv-launch toggle`).
+//! The box lists one *source* at a time ([`source`]): the applications
+//! ([`apps`]) by default; the compositor's open windows
+//! ([`windows`]) by `mdrv-launch toggle windows`; and every menu of the
+//! settings file ([`menus`]) — rows written there, or the lines a command
+//! lists, run through a line of the settings when picked — by
+//! `mdrv-launch toggle <menu>`. A `/` typed first swaps the rows for the
+//! sources themselves, and naming one switches to it; Backspace on an
+//! empty line comes back to the applications.
+//!
+//! `shell` owns the state, `config` the settings file
+//! (`~/.config/mdrv-launch/config.ts`), `ui` the look, and `ipc` the
+//! command socket (`mdrv-launch toggle`).
 
 #[native_module("mdrv-launch/native")]
 fn native(registry: &mut Registry) {
@@ -25,7 +34,10 @@ use nsh_core::prelude::*;
 pub mod apps;
 pub mod config;
 pub mod ipc;
+mod menus;
 mod shell;
+mod source;
 mod ui;
+mod windows;
 
 pub use shell::Launch;

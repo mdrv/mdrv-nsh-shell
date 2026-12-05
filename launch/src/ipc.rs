@@ -49,19 +49,64 @@ impl Command {
     }
 }
 
-/// What the engine thread is handed: a command from the socket, or the
+/// A word from the socket: a command, and the source it names when it
+/// does (`show windows`, `toggle wallpaper`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    /// The command.
+    pub command: Command,
+    /// The source to show, when the word names one.
+    pub source: Option<String>,
+}
+
+impl Word {
+    /// The word `text` spells, trimmed of what a shell may add: the
+    /// command, and what follows it the source's name.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (command, source) = match text.split_once(char::is_whitespace) {
+            Some((command, source)) => (command, Some(source.trim())),
+            None => (text, None),
+        };
+        Some(Self {
+            command: Command::parse(command)?,
+            source: source
+                .filter(|source| !source.is_empty())
+                .map(str::to_owned),
+        })
+    }
+
+    /// The text the CLI sends and the socket carries.
+    pub fn as_text(&self) -> String {
+        match &self.source {
+            Some(source) => format!("{} {source}", self.command.as_word()),
+            None => self.command.as_word().to_owned(),
+        }
+    }
+}
+
+impl From<Command> for Word {
+    fn from(command: Command) -> Self {
+        Self {
+            command,
+            source: None,
+        }
+    }
+}
+
+/// What the engine thread is handed: a word from the socket, or the
 /// configuration as a reload read it.
 #[derive(Debug)]
 pub(crate) enum Item {
     /// A word from the socket.
-    Word(Command),
+    Word(Word),
     /// The settings a reload of the file found, or why it found none.
     Config(Result<Arc<config::Config>, Arc<config::Error>>),
 }
 
 impl From<Command> for Item {
     fn from(command: Command) -> Self {
-        Self::Word(command)
+        Self::Word(command.into())
     }
 }
 
@@ -72,10 +117,11 @@ pub fn socket_path() -> Option<PathBuf> {
     Some(Path::new(&runtime).join("mdrv-launch.sock"))
 }
 
-/// Sends `command` to the launcher listening at `path`.
-pub fn send(path: &Path, command: Command) -> std::io::Result<()> {
+/// Sends `word` to the launcher listening at `path`.
+pub fn send(path: &Path, word: impl Into<Word>) -> std::io::Result<()> {
+    let word = word.into();
     let mut stream = UnixStream::connect(path)?;
-    stream.write_all(command.as_word().as_bytes())
+    stream.write_all(word.as_text().as_bytes())
 }
 
 /// What the reading thread hands the engine: the items it read, and the
@@ -151,11 +197,12 @@ fn deliver(queue: &Arc<Mutex<Queue>>, item: Item) {
     }
 }
 
-/// One connection carries one word.
-fn read_command(mut stream: UnixStream) -> Option<Command> {
-    let mut buffer = [0_u8; 32];
+/// One connection carries one word: a command and, at most, a source's
+/// name after it.
+fn read_command(mut stream: UnixStream) -> Option<Word> {
+    let mut buffer = [0_u8; 64];
     let read = stream.read(&mut buffer).ok()?;
-    Command::parse(std::str::from_utf8(&buffer[..read]).ok()?)
+    Word::parse(std::str::from_utf8(&buffer[..read]).ok()?)
 }
 
 /// The future behind [`Commands::next`].
@@ -196,15 +243,75 @@ mod tests {
     }
 
     #[test]
+    fn a_word_names_a_source_after_the_command() {
+        let word = Word::parse("show windows").unwrap();
+        assert_eq!(
+            word,
+            Word {
+                command: Command::Show,
+                source: Some("windows".to_owned())
+            }
+        );
+        assert_eq!(word.as_text(), "show windows");
+        assert_eq!(
+            Word::parse("  toggle  wallpaper \n").unwrap().as_text(),
+            "toggle wallpaper"
+        );
+        assert_eq!(Word::parse("toggle").unwrap(), Word::from(Command::Toggle));
+        assert_eq!(
+            Word::parse("toggle  ").unwrap().as_text(),
+            "toggle",
+            "a blank source is none"
+        );
+        assert_eq!(
+            Word::parse("show"),
+            Some(Word {
+                command: Command::Show,
+                source: None
+            }),
+            "a command needs no source"
+        );
+        assert_eq!(Word::parse("windows"), None, "a source without a command");
+    }
+
+    #[test]
     fn a_stale_socket_file_is_replaced_and_a_live_one_refuses() {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("mdrv-launch.sock");
         std::fs::write(&path, b"").unwrap();
-        let _commands = Commands::listen(&path).unwrap();
+        let commands = Commands::listen(&path).unwrap();
+        send(&path, Word::parse("show windows").unwrap()).unwrap();
         send(&path, Command::Toggle).unwrap();
+        // Both reach the engine's queue whole, a source's name with its
+        // command, in the order they came.
+        assert!(matches!(
+            heard(&commands),
+            Item::Word(word) if word.as_text() == "show windows"
+        ));
+        assert!(matches!(
+            heard(&commands),
+            Item::Word(word) if word.as_text() == "toggle"
+        ));
         assert!(matches!(
             Commands::listen(&path),
             Err(refused) if refused.kind() == std::io::ErrorKind::AddrInUse
         ));
+    }
+
+    /// The next item the socket's reader hands the queue, once it has
+    /// had it.
+    fn heard(commands: &Commands) -> Item {
+        let started = std::time::Instant::now();
+        loop {
+            let mut cx = Context::from_waker(std::task::Waker::noop());
+            if let Poll::Ready(item) = std::pin::pin!(commands.next()).poll(&mut cx) {
+                return item;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "the word never arrived"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }

@@ -1,8 +1,8 @@
-//! The launcher's state: the settings, the open flag, what is typed and
-//! what matches it, the keyboard's hold while open, and the command
-//! socket's words.
+//! The launcher's state and its life: the sources and which one is
+//! active, the open flag, what is typed and what matches it, the keys
+//! while the box is open, and the command socket's words.
 
-use std::{sync::Arc, time::Duration};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use nsh_core::{
     desktop::{QuitMode, set_quit_mode},
@@ -12,14 +12,30 @@ use nsh_core::{
 };
 
 use crate::{
-    apps, config,
-    ipc::{self, Command, Item},
+    config, ipc,
+    ipc::{Command, Item, Word},
+    source::{Deed, Row, Sources, switcher},
     ui,
 };
 
 /// How long a written configuration file may keep changing before the
 /// watch reads it: editors write in steps.
 const SETTLE: Duration = Duration::from_millis(300);
+
+/// What every part of the box needs to act: the settings and the
+/// sources, which source is active, whether the box is open, what is
+/// typed, and which rank of the list the keys hold (the best match is
+/// rank 0, wherever the corner paints it). Copied as a signal is.
+#[derive(Clone, Copy)]
+pub(crate) struct State {
+    pub(crate) config: Signal<Arc<config::Config>>,
+    pub(crate) sources: Signal<Rc<Sources>>,
+    /// The active source's name.
+    pub(crate) active: Signal<String>,
+    pub(crate) open: Signal<bool>,
+    pub(crate) query: Signal<String>,
+    pub(crate) selected: Signal<usize>,
+}
 
 /// The launcher, as the app's root: one window per display's first (the
 /// window model keeps the host window this returns hidden).
@@ -33,52 +49,74 @@ pub fn Launch() -> impl IntoElement {
     let watch = config.watch;
     let config = signal(Arc::new(config));
 
-    let open = signal(false);
-    let query = signal(String::new());
-    let selected = signal(0);
-    let generation = signal(0_u64);
-    let all = signal(apps::scan());
-    let entries = computed(move || apps::filter(&query.get(), &all.get()));
-
-    // A fresh open: an empty query from the top, and the applications as
-    // they are now (one may have been installed since).
-    effect(move || {
-        if !open.get() {
-            return;
+    // The windows are the compositor's to focus: without one the
+    // launcher simply has no window switcher.
+    let hypr = match nsh_hyprland::Hyprland::connect() {
+        Ok(hypr) => Some(Rc::new(hypr)),
+        Err(e) => {
+            log::warn!("Hyprland: {e}; the launcher lists no windows");
+            None
         }
-        query.set(String::new());
-        // The keys' first hold sits on the row nearest the typed line —
-        // the shown window's last from a low corner.
-        let settings = config.get_untracked();
-        selected.set(if settings.corner.is_bottom() {
-            entries
-                .get_untracked()
-                .len()
-                .min(settings.max_rows)
-                .saturating_sub(1)
-        } else {
-            0
-        });
-        all.set(apps::scan());
+    };
+    let sources = signal(Rc::new(Sources::build(
+        &config.get_untracked(),
+        hypr.clone(),
+    )));
+
+    let state = State {
+        config,
+        sources,
+        active: signal(Sources::DEFAULT.to_owned()),
+        open: signal(false),
+        query: signal(String::new()),
+        selected: signal(0),
+    };
+
+    // What the box lists: the active source's rows matching what is
+    // typed — or, when the first character typed is `/`, every source
+    // there is, matching what follows it.
+    let rows = computed(move || {
+        let typed = state.query.get();
+        let sources = state.sources.get();
+        if let Some(after) = typed.strip_prefix('/') {
+            return switcher(after, &sources, &state.config.get());
+        }
+        sources
+            .get(&state.active.get())
+            .map(|source| source.rows(&typed))
+            .unwrap_or_default()
     });
 
-    // While open, the keys the field does not take: the list's Up, Down,
-    // and Escape to put the launcher away. Return is the field's own
-    // (`on_submit`).
+    // Opening starts the active source afresh: nothing typed, whatever
+    // the source does when opened, and the keys on the rank it holds
+    // first.
     effect(move || {
-        if !open.get() {
+        if !state.open.get() {
             return;
         }
-        let (selected, entries, open) = (selected, entries, open);
-        // The keys hold a row of the window that shows, not the list.
-        let window = config.get_untracked().max_rows;
+        enter(&state, &state.active.get_untracked());
+    });
+
+    // While open, the keys the field does not take: the list's Down and
+    // Up, Backspace on an empty line, and Escape to put the launcher
+    // away. Return is the field's own (`on_submit`).
+    effect(move || {
+        if !state.open.get() {
+            return;
+        }
+        // A low corner paints the list bottom-up — the best match sits
+        // nearest the typed line, at the bottom — so Down walks toward
+        // the typed line: to the next rank.
+        let low = state.config.get().corner.is_bottom();
+        let window = state.config.get_untracked().max_rows;
+        let selected = state.selected;
         on_key_with(
             "down",
             KeyOptions {
                 repeat: true,
                 ..Default::default()
             },
-            move |_| step(&selected, 1, &entries, window),
+            move |_| step(&selected, if low { -1 } else { 1 }, &rows, window),
         );
         on_key_with(
             "up",
@@ -86,7 +124,7 @@ pub fn Launch() -> impl IntoElement {
                 repeat: true,
                 ..Default::default()
             },
-            move |_| step(&selected, -1, &entries, window),
+            move |_| step(&selected, if low { 1 } else { -1 }, &rows, window),
         );
         // Always: the field would otherwise take Escape first (a text
         // line uses it), and the box would want two presses to leave.
@@ -96,23 +134,42 @@ pub fn Launch() -> impl IntoElement {
                 when: When::Always,
                 ..Default::default()
             },
-            move |_| open.set(false),
+            move |_| state.open.set(false),
+        );
+        // Backspace on nothing typed leaves a source that is not the
+        // default one for it — the way back from a window switcher or a
+        // menu without closing the box. The key goes on to the field,
+        // which deletes with it whenever something is typed.
+        on_key_with(
+            "backspace",
+            KeyOptions {
+                when: When::Always,
+                pass_through: true,
+                ..Default::default()
+            },
+            move |_| {
+                if state.query.get_untracked().is_empty()
+                    && state.active.get_untracked() != Sources::DEFAULT
+                {
+                    enter(&state, Sources::DEFAULT);
+                }
+            },
         );
     });
 
     // Left alone, the launcher puts itself away: every change of the
     // query re-arms the moment, and the one that outlives the typing
     // closes it (`close_after`, 0 never).
+    let generation = signal(0_u64);
     effect(move || {
-        let seconds = config.get().close_after;
-        if !open.get() || seconds <= 0.0 {
+        let seconds = state.config.get().close_after;
+        if !state.open.get() || seconds <= 0.0 {
             return;
         }
-        let _typed = query.get();
+        let _typed = state.query.get();
         let mark = generation.get_untracked().wrapping_add(1);
         generation.set(mark);
-        let generation = generation;
-        let open = open;
+        let open = state.open;
         spawn(async move {
             timer(Duration::from_secs_f64(f64::from(seconds))).await;
             if generation.get_untracked() == mark && open.get_untracked() {
@@ -142,17 +199,23 @@ pub fn Launch() -> impl IntoElement {
         });
     }
     if let Some(commands) = commands {
-        let (open, config) = (open, config);
         spawn(async move {
             loop {
                 match commands.next().await {
-                    Item::Word(Command::Toggle) => open.set(!open.get_untracked()),
-                    Item::Word(Command::Show) => open.set(true),
-                    Item::Word(Command::Hide) => open.set(false),
-                    Item::Word(Command::Reload) => config::reload(commands.clone()),
+                    Item::Word(word) => hear(&state, &commands, word),
                     Item::Config(Ok(found)) => {
                         log::info!("the launcher's settings: {}", found.describe());
-                        config.set(found);
+                        state.config.set(found);
+                        // The menus are sources: new settings make new
+                        // ones, and a box that is open starts its source
+                        // afresh under them (a menu's list is made again).
+                        state.sources.set(Rc::new(Sources::build(
+                            &state.config.get_untracked(),
+                            hypr.clone(),
+                        )));
+                        if state.open.get_untracked() {
+                            enter(&state, &state.active.get_untracked());
+                        }
                     }
                     Item::Config(Err(e)) => log::error!("{e}; the launcher keeps its settings"),
                 }
@@ -165,7 +228,7 @@ pub fn Launch() -> impl IntoElement {
     let windows = dynamic(move || {
         displays
             .first()
-            .map(|display| ui::window(display, config, open, query, selected, entries))
+            .map(|display| ui::window(display, state, rows))
             .into_iter()
             .collect::<Vec<_>>()
     });
@@ -184,9 +247,95 @@ pub fn Launch() -> impl IntoElement {
         .child(windows)
 }
 
-/// Moves the held row by `step`, around the ends the way `tofi` cycles.
-fn step(selected: &Signal<usize>, step: isize, entries: &Memo<Vec<apps::Entry>>, window: usize) {
-    let count = entries.get_untracked().len().min(window);
+/// Does what a word from the socket says. A word without a source means
+/// the default one; `toggle` closes the box when it shows what the word
+/// names, and shows it otherwise.
+fn hear(state: &State, commands: &ipc::Commands, Word { command, source }: Word) {
+    match command {
+        Command::Toggle => {
+            let shown = source
+                .as_deref()
+                .is_none_or(|name| name == state.active.get_untracked());
+            if shown && state.open.get_untracked() {
+                state.open.set(false);
+            } else {
+                show(state, source);
+            }
+        }
+        Command::Show => show(state, source),
+        Command::Hide => state.open.set(false),
+        Command::Reload => config::reload(commands.clone()),
+    }
+}
+
+/// Shows a source's rows in the box — the default source's when none is
+/// named — opening the box for them when it is closed.
+fn show(state: &State, named: Option<String>) {
+    let mut named = named.unwrap_or_else(|| Sources::DEFAULT.to_owned());
+    if state.sources.get_untracked().get(&named).is_none() {
+        log::warn!("there is no source named `{named}`; the default one shows");
+        named = Sources::DEFAULT.to_owned();
+    }
+    if state.open.get_untracked() {
+        if state.active.get_untracked() != named {
+            enter(state, &named);
+        }
+    } else {
+        // The opening effect starts the source.
+        state.active.set(named);
+        state.open.set(true);
+    }
+}
+
+/// Starts `name`'s source in the box afresh: nothing typed, whatever the
+/// source does when opened (the applications are read again; a menu's
+/// list is made), and the keys on the rank it holds first.
+fn enter(state: &State, name: &str) {
+    let Some(source) = state.sources.get_untracked().get(name) else {
+        return;
+    };
+    state.active.set(source.name().to_owned());
+    state.query.set(String::new());
+    source.opened();
+    let window = state.config.get_untracked().max_rows;
+    let shown = untracked(|| source.rows("")).len().min(window);
+    state
+        .selected
+        .set(source.opening_hold().min(shown.saturating_sub(1)));
+}
+
+/// Does what the row the keys hold says — a source of the switcher
+/// becomes the active one — and puts the box away when it is done.
+pub(crate) fn accept(state: State, rows: Memo<Vec<Row>>) {
+    let shown = rows.get_untracked();
+    // The keys hold a rank of the window that shows, not the whole list.
+    let held = shown.len().min(state.config.get_untracked().max_rows);
+    if held == 0 {
+        return;
+    }
+    let row = &shown[state.selected.get_untracked().min(held - 1)];
+    match &row.deed {
+        Deed::Switch(name) => enter(&state, name),
+        Deed::None => {}
+        Deed::App(_) | Deed::Shell(_) | Deed::Focus(_) => {
+            let Some(source) = state
+                .sources
+                .get_untracked()
+                .get(&state.active.get_untracked())
+            else {
+                return;
+            };
+            if source.pick(row, &state.config.get_untracked()) {
+                state.open.set(false);
+            }
+        }
+    }
+}
+
+/// Moves the held rank by `step`, around the ends the way `tofi` cycles.
+/// The keys hold a rank of the window that shows, not the whole list.
+fn step(selected: &Signal<usize>, step: isize, rows: &Memo<Vec<Row>>, window: usize) {
+    let count = rows.get_untracked().len().min(window);
     if count == 0 {
         return;
     }

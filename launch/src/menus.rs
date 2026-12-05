@@ -1,0 +1,309 @@
+//! The settings' menus: a source each. A menu is rows written in the
+//! settings — a label and the line picking it runs — or the lines a
+//! command lists, each run through a line of the settings when picked: a
+//! wallpaper picker, a power menu, anything a shell line can do or list.
+
+use std::{
+    io::Read,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use nsh_core::prelude::*;
+
+use crate::{
+    config::Config,
+    source::{Deed, Row, Source, matching},
+};
+
+/// A menu of the settings.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Menu {
+    /// Its name: the switcher's and the socket's word for it.
+    pub(crate) name: String,
+    /// The prompt before the line being typed at; the name and a colon
+    /// when the settings give none.
+    pub(crate) prompt: Option<String>,
+    /// The rows written in the settings.
+    pub(crate) rows: Vec<Written>,
+    /// The command whose lines are the rows.
+    pub(crate) list: Option<String>,
+    /// The shell line a listed row runs, `{label}` and `{payload}`
+    /// standing for the row's.
+    pub(crate) run: Option<String>,
+}
+
+/// A row written in the settings.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Written {
+    /// What the row shows.
+    pub(crate) label: String,
+    /// More a query may match, shown nowhere.
+    pub(crate) keywords: String,
+    /// The shell line picking the row runs.
+    pub(crate) run: String,
+}
+
+impl Menu {
+    /// The prompt: the settings' or the name's.
+    pub(crate) fn prompt(&self) -> String {
+        self.prompt
+            .clone()
+            .unwrap_or_else(|| format!("{}:", self.name))
+    }
+}
+
+/// How long a menu's list may take.
+const LISTED_WITHIN: Duration = Duration::from_secs(3);
+
+/// A menu's list as the box has it.
+#[derive(Clone, Debug, PartialEq)]
+enum Listing {
+    /// Being made: the menu opened, the command has not answered.
+    Making,
+    /// The command's lines.
+    Made(Vec<String>),
+    /// Why it could not be made.
+    Failed(String),
+}
+
+/// A menu of the settings, as a source.
+pub(crate) struct MenuSource {
+    menu: Menu,
+    listing: Signal<Listing>,
+    /// Counts the opens: a list made for an open that went is dropped.
+    opens: Signal<u64>,
+}
+
+impl MenuSource {
+    /// The source of `menu`.
+    pub(crate) fn new(menu: Menu) -> Self {
+        Self {
+            menu,
+            listing: signal(Listing::Making),
+            opens: signal(0),
+        }
+    }
+}
+
+impl Source for MenuSource {
+    fn name(&self) -> &str {
+        &self.menu.name
+    }
+
+    fn prompt(&self, _config: &Config) -> String {
+        self.menu.prompt()
+    }
+
+    fn rows(&self, query: &str) -> Vec<Row> {
+        let written = self
+            .menu
+            .rows
+            .iter()
+            .map(|written| {
+                Row::new(
+                    written.label.clone(),
+                    None,
+                    &written.keywords,
+                    Deed::Shell(written.run.clone()),
+                )
+            })
+            .collect::<Vec<_>>();
+        let listed = match self.listing.get() {
+            Listing::Making => vec![Row::plain("…", Deed::None)],
+            Listing::Made(lines) => lines
+                .iter()
+                .filter_map(|line| listed_row(line, self.menu.run.as_deref().unwrap_or("")))
+                .collect(),
+            Listing::Failed(why) => vec![Row::plain(why, Deed::None)],
+        };
+        matching(query, written.into_iter().chain(listed).collect())
+    }
+
+    // A list is made on every open: whatever it lists is listed as it is
+    // now (a wallpaper added since, a device gone).
+    fn opened(&self) {
+        let Some(command) = self.menu.list.clone() else {
+            return;
+        };
+        self.listing.set(Listing::Making);
+        let mark = self.opens.get_untracked().wrapping_add(1);
+        self.opens.set(mark);
+        let (listing, opens) = (self.listing, self.opens);
+        spawn(async move {
+            let made = nsh_core::element::blocking(move || list(&command)).await;
+            // A list made for an open that went is dropped.
+            if opens.get_untracked() != mark {
+                return;
+            }
+            listing.set(match made {
+                Ok(Ok(lines)) => Listing::Made(lines),
+                Ok(Err(why)) => Listing::Failed(why),
+                Err(e) => Listing::Failed(e.to_string()),
+            });
+        });
+    }
+}
+
+/// One line of a list as a row: `label<TAB>payload` — the payload the
+/// whole line when there is no tab — run through `run`. A blank line is
+/// no row.
+fn listed_row(line: &str, run: &str) -> Option<Row> {
+    let (label, payload) = match line.split_once('\t') {
+        Some((label, payload)) => (label.trim(), payload.trim()),
+        None => (line.trim(), line.trim()),
+    };
+    if label.is_empty() && payload.is_empty() {
+        return None;
+    }
+    // Either may be left out: the other stands for both.
+    let label = if label.is_empty() { payload } else { label };
+    let payload = if payload.is_empty() { label } else { payload };
+    Some(Row::plain(label, Deed::Shell(fill(run, label, payload))))
+}
+
+/// `run` with `{label}` and `{payload}` standing for the row's, each
+/// quoted as the one shell word it is: a path with a space or a quote in
+/// it stays one argument.
+pub(crate) fn fill(run: &str, label: &str, payload: &str) -> String {
+    let mut line = String::with_capacity(run.len() + label.len() + payload.len() + 16);
+    let mut rest = run;
+    loop {
+        let next = [rest.find("{label}"), rest.find("{payload}")]
+            .into_iter()
+            .flatten()
+            .min();
+        let Some(at) = next else {
+            break;
+        };
+        line.push_str(&rest[..at]);
+        let label_here = rest[at..].starts_with("{label}");
+        line.push_str(&quoted(if label_here { label } else { payload }));
+        rest = &rest[at + if label_here { 7 } else { 9 }..];
+    }
+    line.push_str(rest);
+    line
+}
+
+/// `word` as one quoted shell word.
+fn quoted(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+/// The lines `command` prints, or why it could not: a command that
+/// fails, or one that takes longer than [`LISTED_WITHIN`].
+fn list(command: &str) -> Result<Vec<String>, String> {
+    list_within(command, LISTED_WITHIN)
+}
+
+/// [`list`], with the wait of the caller's choosing.
+fn list_within(command: &str, within: Duration) -> Result<Vec<String>, String> {
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("`{command}`: {e}"))?;
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let printer = std::thread::spawn(move || {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let _ = stdout.read_to_end(&mut out);
+        let _ = stderr.read_to_end(&mut err);
+        (out, err)
+    });
+    let deadline = Instant::now() + within;
+    while !printer.is_finished() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "`{command}` took longer than {}s",
+                within.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let status = child.wait().map_err(|e| format!("`{command}`: {e}"))?;
+    let (out, err) = printer.join().unwrap_or_else(|_| (Vec::new(), Vec::new()));
+    if !status.success() {
+        let said = String::from_utf8_lossy(&err);
+        let why = said
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        return Err(if why.is_empty() {
+            format!("`{command}` ended with {status}")
+        } else {
+            why
+        });
+    }
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_listed_line_is_a_label_and_a_payload() {
+        let row = listed_row("shore.jxl · mist\t/x/b/shore.jxl", "hypr-wp {payload}").unwrap();
+        assert_eq!(row.label, "shore.jxl · mist");
+        assert_eq!(row.detail, None);
+        assert_eq!(row.deed, Deed::Shell("hypr-wp '/x/b/shore.jxl'".to_owned()));
+        // No tab: the whole line is the payload, quoted.
+        let row = listed_row("/x/b/unsplash cPcc.avif", "hypr-wp {payload}").unwrap();
+        assert_eq!(row.label, "/x/b/unsplash cPcc.avif");
+        assert_eq!(
+            row.deed,
+            Deed::Shell("hypr-wp '/x/b/unsplash cPcc.avif'".to_owned())
+        );
+        // A tab and nothing past it: the label stands for both.
+        let row = listed_row("only a label\t", "echo {payload}").unwrap();
+        assert_eq!(row.deed, Deed::Shell("echo 'only a label'".to_owned()));
+        assert!(
+            listed_row("  \t  ", "echo").is_none(),
+            "a blank line is no row"
+        );
+    }
+
+    #[test]
+    fn placeholders_stand_for_quoted_words() {
+        assert_eq!(
+            fill("wp {payload} -p", "a", "it's here"),
+            "wp 'it'\\''s here' -p"
+        );
+        assert_eq!(fill("{label} {payload}", "L", "P"), "'L' 'P'");
+        assert_eq!(fill("no placeholder", "L", "P"), "no placeholder");
+        // A label that spells a placeholder is not filled again.
+        assert_eq!(fill("{label}", "{payload}", "P"), "'{payload}'");
+        // The shell's own braces stay.
+        assert_eq!(
+            fill("echo ${HOME} {1..3} {payload}", "L", "P"),
+            "echo ${HOME} {1..3} 'P'"
+        );
+        // Two of one kind.
+        assert_eq!(fill("{payload}{payload}", "L", "P"), "'P''P'");
+    }
+
+    #[test]
+    fn a_list_is_the_command_s_lines() {
+        let lines = list_within("printf 'a\\t1\\n\\n  \\nb\\n'", Duration::from_secs(5)).unwrap();
+        assert_eq!(lines, ["a\t1", "b"]);
+        let why = list_within("echo nope >&2; exit 3", Duration::from_secs(5)).unwrap_err();
+        assert_eq!(why, "nope", "the last line it said");
+        let why = list_within("exit 3", Duration::from_secs(5)).unwrap_err();
+        assert!(why.contains("ended with"), "{why}");
+        let why = list_within("sleep 5", Duration::from_millis(200)).unwrap_err();
+        assert!(why.contains("took longer than 0s"), "{why}");
+    }
+}

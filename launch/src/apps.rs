@@ -1,8 +1,8 @@
 //! The desktop's applications, as the `xdg` menu would list them: the
 //! `.desktop` files of the standard data directories, read as text only —
-//! a name and what runs it — filtered as one types, and run through the
-//! shell when chosen. No icons, no keywords, no localization tables: the
-//! launcher is a run box, not a menu.
+//! a name and what runs it — listed by the box as one types, and run
+//! through the shell when chosen. No icons, no keywords, no localization
+//! tables: the launcher is a run box, not a menu.
 
 use std::{
     cmp::Ordering,
@@ -10,6 +10,13 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
     process,
+};
+
+use nsh_core::prelude::*;
+
+use crate::{
+    config::Config,
+    source::{Deed, Row, Source, matching},
 };
 
 /// One application the launcher can run.
@@ -130,60 +137,6 @@ fn fallback_name(path: &Path) -> String {
         .replace('-', " ")
 }
 
-/// How well `query` names `name`, lower the better: `0` the name starts
-/// with the query, `1` a word of it does, `2` the query's letters sit in
-/// order anywhere in it — with where the match starts, so two matches of
-/// one grade keep the earlier one first. `None` and it does not match.
-pub(crate) fn score(query: &str, name: &str) -> Option<(u8, usize)> {
-    let query = query.to_lowercase();
-    let name = name.to_lowercase();
-    if query.is_empty() {
-        return Some((0, 0));
-    }
-    if name.starts_with(&query) {
-        return Some((0, 0));
-    }
-    let mut from = 0;
-    loop {
-        if name[from..].starts_with(&query) {
-            return Some((1, from));
-        }
-        match name[from..].find([' ', '-', '_']) {
-            Some(step) => from += step + 1,
-            None => break,
-        }
-    }
-    // A subsequence: every letter of the query in order in the name. The
-    // first letter's place is the match's start.
-    let mut rest = name.as_str();
-    let mut start = 0;
-    for (nth, letter) in query.chars().enumerate() {
-        let at = rest.find(letter)?;
-        if nth == 0 {
-            start = at;
-        }
-        rest = &rest[at + letter.len_utf8()..];
-    }
-    Some((2, start))
-}
-
-/// The rows that match `query`, best first: by score, then by name, and
-/// the empty query keeps the scan's own order.
-pub(crate) fn filter(query: &str, entries: &[Entry]) -> Vec<Entry> {
-    let mut rows: Vec<(u8, usize, &Entry)> = entries
-        .iter()
-        .filter_map(|entry| score(query, &entry.name).map(|(score, start)| (score, start, entry)))
-        .collect();
-    rows.sort_by(|(a, a_at, a_entry), (b, b_at, b_entry)| {
-        a.cmp(b)
-            .then_with(|| a_at.cmp(b_at))
-            .then_with(|| rank_name(a_entry, b_entry))
-    });
-    rows.into_iter()
-        .map(|(_, _, entry)| entry.clone())
-        .collect()
-}
-
 /// Two entries by name, as the scan keeps them.
 fn rank_name(a: &Entry, b: &Entry) -> Ordering {
     a.name
@@ -196,10 +149,15 @@ fn rank_name(a: &Entry, b: &Entry) -> Ordering {
 /// [`exec_line`]), inside `terminal` when the entry asks for one. The
 /// child is left to outlive the launcher: nothing waits for it.
 pub(crate) fn run(entry: &Entry, terminal: &str) -> std::io::Result<()> {
-    let exec = exec_line(&entry.exec, entry.terminal, terminal);
+    shell(&exec_line(&entry.exec, entry.terminal, terminal))
+}
+
+/// Runs `line` through the shell. The child is left to outlive the
+/// launcher: nothing waits for it.
+pub(crate) fn shell(line: &str) -> std::io::Result<()> {
     let child = process::Command::new("sh")
         .arg("-c")
-        .arg(&exec)
+        .arg(line)
         .stdin(process::Stdio::null())
         .stdout(process::Stdio::null())
         .stderr(process::Stdio::null())
@@ -239,17 +197,50 @@ fn exec_line(exec: &str, in_terminal: bool, terminal: &str) -> String {
     }
 }
 
+/// The applications' source: every entry the scan finds, read again
+/// whenever the source opens (one may have been installed since).
+pub(crate) struct Apps {
+    all: Signal<Vec<Entry>>,
+}
+
+impl Apps {
+    /// The source, with the applications as they are now.
+    pub(crate) fn new() -> Self {
+        Self {
+            all: signal(scan()),
+        }
+    }
+}
+
+impl Source for Apps {
+    fn name(&self) -> &str {
+        "apps"
+    }
+
+    fn prompt(&self, config: &Config) -> String {
+        config.prompt.clone()
+    }
+
+    fn rows(&self, query: &str) -> Vec<Row> {
+        matching(
+            query,
+            self.all
+                .get()
+                .iter()
+                .cloned()
+                .map(|entry| Row::plain(entry.name.clone(), Deed::App(entry)))
+                .collect(),
+        )
+    }
+
+    fn opened(&self) {
+        self.all.set(scan());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn entry(name: &str, exec: &str) -> Entry {
-        Entry {
-            name: name.to_owned(),
-            exec: exec.to_owned(),
-            terminal: false,
-        }
-    }
 
     #[test]
     fn a_desktop_file_becomes_an_entry() {
@@ -335,31 +326,5 @@ mod tests {
             "kitty tui",
             "a terminal entry keeps a screen to die in"
         );
-    }
-
-    #[test]
-    fn queries_rank_prefixes_over_words_over_letters() {
-        let entries = vec![
-            entry("Night Owl", "owl"),
-            entry("Notebook", "note"),
-            entry("Knights of the Keyboard", "knights"),
-        ];
-        let rows = filter("no", &entries);
-        assert_eq!(rows[0].name, "Notebook", "a prefix first");
-        assert_eq!(rows[1].name, "Night Owl", "then a word's prefix");
-        let rows = filter("ntowl", &entries);
-        assert_eq!(rows[0].name, "Night Owl", "letters in order still find it");
-        assert!(filter("zzz", &entries).is_empty());
-    }
-
-    #[test]
-    fn an_empty_query_keeps_the_alphabet() {
-        let entries = vec![
-            entry("Zebra", "z"),
-            entry("apple", "a"),
-            entry("Mango", "m"),
-        ];
-        let names: Vec<_> = filter("", &entries).into_iter().map(|e| e.name).collect();
-        assert_eq!(names, ["apple", "Mango", "Zebra"]);
     }
 }

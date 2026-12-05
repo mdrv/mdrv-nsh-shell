@@ -2998,9 +2998,11 @@ dependencies = [
  "nsh-bundler",
  "nsh-core",
  "nsh-engine",
+ "nsh-hyprland",
  "nsh-platform-linux",
  "nsh-testing",
  "quickjs-jit",
+ "serde_json",
  "tempfile",
 ]
 

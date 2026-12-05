@@ -1,6 +1,7 @@
 //! The launcher's CLI: no argument runs it; a word is a command for the
 //! launcher that is already running (`mdrv-launch toggle`, from the
-//! compositor's bind).
+//! compositor's bind), optionally naming a source (`mdrv-launch toggle
+//! windows`).
 
 use clap::{Parser, Subcommand};
 use std::process::Termination;
@@ -21,9 +22,19 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Open the launcher when it is closed, close it when it is open.
-    Toggle,
+    Toggle {
+        /// The source to show: `apps` (the default), `windows`, or a
+        /// menu of the settings file.
+        #[arg(value_name = "SOURCE")]
+        source: Option<String>,
+    },
     /// Open the launcher.
-    Show,
+    Show {
+        /// The source to show: `apps` (the default), `windows`, or a
+        /// menu of the settings file.
+        #[arg(value_name = "SOURCE")]
+        source: Option<String>,
+    },
     /// Close the launcher.
     Hide,
     /// Read the configuration file again and apply it.
@@ -40,15 +51,13 @@ fn main() {
         log::error!("there is no runtime directory to find the launcher's socket in");
         std::process::exit(2);
     };
-    if let Err(e) = ipc::send(
-        &path,
-        match command {
-            Command::Toggle => ipc::Command::Toggle,
-            Command::Show => ipc::Command::Show,
-            Command::Hide => ipc::Command::Hide,
-            Command::Reload => ipc::Command::Reload,
-        },
-    ) {
+    let (command, source) = match command {
+        Command::Toggle { source } => (ipc::Command::Toggle, source),
+        Command::Show { source } => (ipc::Command::Show, source),
+        Command::Hide => (ipc::Command::Hide, None),
+        Command::Reload => (ipc::Command::Reload, None),
+    };
+    if let Err(e) = ipc::send(&path, ipc::Word { command, source }) {
         log::error!("the launcher is not answering on {}: {e}", path.display());
         std::process::exit(2);
     }

@@ -23,6 +23,20 @@
 //!                              // it follows; `false` hides the caret
 //!   watch: true,               // apply a change of the file while it runs
 //!   terminal: "kitty",         // runs entries that ask for a terminal
+//!   windows: { prompt: "window:" }, // the window switcher's prompt
+//!   menus: {                   // one more source each: `mdrv-launch toggle
+//!     wallpaper: {             // wallpaper`, or "/" in the box then its name
+//!       prompt: "wall:",
+//!       list: "ls-walls",      // a command: `label<TAB>payload` a line
+//!       run: "hypr-wp {payload}", // {label} and {payload}: one quoted word each
+//!     },
+//!     power: {                 // rows written here; `run` is a shell line
+//!       rows: [
+//!         { label: "Lock", keywords: "lock screen", run: "hyprlock" },
+//!         { label: "Exit", run: "hyprctl dispatch exit" },
+//!       ],
+//!     },
+//!   },
 //!   colors: {
 //!     text: "#ffffff",
 //!     muted: "#ffffff99",
@@ -40,6 +54,8 @@ use std::{
 
 use nsh_core::{Color, element::rgba};
 use rquickjs::{CatchResultExt, CaughtError, Context, Module, Runtime, Value};
+
+use crate::menus::{Menu, Written};
 use std::sync::Arc;
 
 /// Which corner of the screen the box tucks into.
@@ -157,6 +173,21 @@ impl Default for Shadow {
     }
 }
 
+/// The window switcher's settings.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Windows {
+    /// What is shown before what is typed in the window switcher.
+    pub(crate) prompt: String,
+}
+
+impl Default for Windows {
+    fn default() -> Self {
+        Self {
+            prompt: "window:".to_owned(),
+        }
+    }
+}
+
 /// The settings, as the file gives them or by default.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Config {
@@ -191,6 +222,11 @@ pub(crate) struct Config {
     pub(crate) watch: bool,
     /// What runs an entry that asks for a terminal.
     pub(crate) terminal: String,
+    /// The window switcher's settings.
+    pub(crate) windows: Windows,
+    /// The menus the file names, in the order it writes them: a source
+    /// each.
+    pub(crate) menus: Vec<Menu>,
     /// The text's color.
     pub(crate) text: Swatch,
     /// The color of text that is information (the prompt).
@@ -208,7 +244,7 @@ impl Config {
     pub(crate) fn describe(&self) -> String {
         format!(
             "{}, {} pt {} at {}, {} pt from the screen's edge with {} pt of the strip kept \
-             clear, the {} corner, {} rows, {}s of quiet, {}, {}",
+             clear, the {} corner, {} rows, {}s of quiet, {}, {}, {} menus",
             self.prompt,
             self.font_size,
             self.font,
@@ -227,6 +263,7 @@ impl Config {
             } else {
                 "the file not watched"
             },
+            self.menus.len(),
         )
     }
 }
@@ -247,6 +284,8 @@ impl Default for Config {
             caret: Some(4.0),
             watch: true,
             terminal: "kitty".to_owned(),
+            windows: Windows::default(),
+            menus: Vec::new(),
             text: Swatch::parse("#ffffff").unwrap(),
             muted: Swatch::parse("#ffffff99").unwrap(),
             accent: Swatch::parse("#82aaff").unwrap(),
@@ -469,6 +508,27 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     let watch: Option<bool> = root.get("watch").catch(&ctx).map_err(failed)?;
                     config.watch = watch.ok_or_else(|| say("`watch` is missing".to_owned()))?;
                 }
+                "windows" => {
+                    let value: Value = root.get("windows").catch(&ctx).map_err(failed)?;
+                    let value = value
+                        .as_object()
+                        .ok_or_else(|| say("`windows` is not an object".to_owned()))?;
+                    for key in value.keys::<String>() {
+                        let key = key.catch(&ctx).map_err(failed)?;
+                        match key.as_str() {
+                            "prompt" => {
+                                config.windows.prompt =
+                                    a_word(&ctx, value, "prompt", "windows.prompt", &say)?
+                            }
+                            other => {
+                                return Err(say(format!(
+                                    "`windows.{other}` is not a setting (prompt)"
+                                )));
+                            }
+                        }
+                    }
+                }
+                "menus" => config.menus = menus(&ctx, root, &say)?,
                 "colors" => {
                     let value: Value = root.get("colors").catch(&ctx).map_err(failed)?;
                     let value = value
@@ -520,8 +580,8 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                 other => {
                     return Err(say(format!(
                         "`{other}` is not a setting (prompt, font, font_size, line_height, \
-                         width, gap, clearance, corner, max_rows, close_after, watch, \
-                         shadow)"
+                         width, gap, clearance, corner, max_rows, close_after, caret, \
+                         watch, terminal, windows, menus, colors, shadow)"
                     )));
                 }
             }
@@ -577,6 +637,223 @@ fn swatch<'js>(ctx: &rquickjs::Ctx<'js>, object: &Value<'js>, name: &str) -> Res
     Swatch::parse(&word).ok_or_else(|| Error {
         message: format!("`colors.{name}` is {word:?}: #rgb, #rgba, #rrggbb or #rrggbbaa"),
     })
+}
+
+/// The `menus` setting: every menu the file names, in its order. A menu's
+/// name is the word the socket and the switcher know it by.
+fn menus<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    root: &rquickjs::Object<'js>,
+    say: &dyn Fn(String) -> Error,
+) -> Result<Vec<Menu>, Error> {
+    let value: Value = root.get("menus").catch(ctx).map_err(|e| say(describe(e)))?;
+    if value.is_array() {
+        return Err(say("`menus` is an object of menus, by name".to_owned()));
+    }
+    let menus = value
+        .as_object()
+        .ok_or_else(|| say("`menus` is not an object of menus".to_owned()))?;
+    let mut found = Vec::new();
+    for name in menus.keys::<String>() {
+        let name = name.catch(ctx).map_err(|e| say(describe(e)))?;
+        if !a_source_word(&name) {
+            return Err(say(format!(
+                "a menu is named {name:?}: lowercase letters, digits, `-` and `_`, \
+                 24 at most"
+            )));
+        }
+        if matches!(name.as_str(), "apps" | "windows") {
+            return Err(say(format!(
+                "a menu is named `{name}`: the launcher's own sources keep that name"
+            )));
+        }
+        let value: Value = menus
+            .get(name.as_str())
+            .catch(ctx)
+            .map_err(|e| say(describe(e)))?;
+        found.push(menu(ctx, &value, &name, say)?);
+    }
+    Ok(found)
+}
+
+/// Whether `name` is a word a source can be named by.
+fn a_source_word(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 24
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+/// The menu `value` is, named `name` by the file.
+fn menu<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    value: &Value<'js>,
+    name: &str,
+    say: &dyn Fn(String) -> Error,
+) -> Result<Menu, Error> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| say(format!("`menus.{name}` is not an object")))?;
+    let mut menu = Menu {
+        name: name.to_owned(),
+        prompt: None,
+        rows: Vec::new(),
+        list: None,
+        run: None,
+    };
+    for setting in object.keys::<String>() {
+        let setting = setting.catch(ctx).map_err(|e| say(describe(e)))?;
+        match setting.as_str() {
+            "prompt" => {
+                menu.prompt = Some(a_word(
+                    ctx,
+                    object,
+                    "prompt",
+                    &format!("menus.{name}.prompt"),
+                    say,
+                )?)
+            }
+            "rows" => menu.rows = written(ctx, object, name, say)?,
+            "list" => {
+                menu.list = Some(a_word(
+                    ctx,
+                    object,
+                    "list",
+                    &format!("menus.{name}.list"),
+                    say,
+                )?)
+            }
+            "run" => {
+                menu.run = Some(a_word(
+                    ctx,
+                    object,
+                    "run",
+                    &format!("menus.{name}.run"),
+                    say,
+                )?)
+            }
+            other => {
+                return Err(say(format!(
+                    "`menus.{name}.{other}` is not a setting (prompt, rows, list, run)"
+                )));
+            }
+        }
+    }
+    let key = format!("menus.{name}");
+    match (&menu.rows, &menu.list, &menu.run) {
+        (rows, None, None) if !rows.is_empty() => {}
+        (rows, Some(_), Some(run)) if rows.is_empty() => {
+            if let Some(unclosed) = unclosed(run) {
+                return Err(say(format!(
+                    "`{key}.run` has `{unclosed}` that no brace closes: the placeholders are {{label}} and {{payload}}"
+                )));
+            }
+        }
+        (rows, list, _run) if !rows.is_empty() && list.is_some() => {
+            return Err(say(format!(
+                "`{key}` has `rows` and `list`: one of the two"
+            )));
+        }
+        (_, _, Some(_)) => {
+            return Err(say(format!(
+                "`{key}.run` is the line a listed row runs: `rows` carry their own"
+            )));
+        }
+        (_, Some(_), None) => {
+            return Err(say(format!(
+                "`{key}.run` is missing: a listed row needs the line it runs"
+            )));
+        }
+        _ => {
+            return Err(say(format!(
+                "`{key}` lists nothing: `rows`, or `list` with `run`"
+            )));
+        }
+    }
+    Ok(menu)
+}
+
+/// The rows written in the `rows` of the menu `name`.
+fn written<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    object: &rquickjs::Object<'js>,
+    name: &str,
+    say: &dyn Fn(String) -> Error,
+) -> Result<Vec<Written>, Error> {
+    let value: Value = object
+        .get("rows")
+        .catch(ctx)
+        .map_err(|e| say(describe(e)))?;
+    let rows = value
+        .as_array()
+        .ok_or_else(|| say(format!("`menus.{name}.rows` is not an array of rows")))?;
+    let mut found = Vec::new();
+    for (nth, value) in rows.iter::<Value>().enumerate() {
+        let value = value.catch(ctx).map_err(|e| say(describe(e)))?;
+        let key = format!("menus.{name}.rows[{nth}]");
+        let row = value
+            .as_object()
+            .ok_or_else(|| say(format!("`{key}` is not an object")))?;
+        let mut written = Written {
+            label: String::new(),
+            keywords: String::new(),
+            run: String::new(),
+        };
+        for setting in row.keys::<String>() {
+            let setting = setting.catch(ctx).map_err(|e| say(describe(e)))?;
+            match setting.as_str() {
+                "label" => written.label = a_word(ctx, row, "label", &format!("{key}.label"), say)?,
+                "keywords" => {
+                    written.keywords =
+                        a_word(ctx, row, "keywords", &format!("{key}.keywords"), say)?
+                }
+                "run" => written.run = a_word(ctx, row, "run", &format!("{key}.run"), say)?,
+                other => {
+                    return Err(say(format!(
+                        "`{key}.{other}` is not a setting (label, keywords, run)"
+                    )));
+                }
+            }
+        }
+        if written.label.is_empty() {
+            return Err(say(format!("`{key}.label` is missing")));
+        }
+        if written.run.is_empty() {
+            return Err(say(format!(
+                "`{key}.run` is missing: a row needs the line it runs"
+            )));
+        }
+        found.push(written);
+    }
+    Ok(found)
+}
+
+/// A placeholder in `run` that no `}` closes, if there is one.
+fn unclosed(run: &str) -> Option<&'static str> {
+    ["{label", "{payload"].into_iter().find(|marker| {
+        run.match_indices(marker)
+            .any(|(at, _)| !run[at + marker.len()..].starts_with('}'))
+    })
+}
+
+/// The word `object`'s `property` is, under the setting spelled `key` in
+/// errors: the error that it is missing or is not a word.
+fn a_word<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    object: &rquickjs::Object<'js>,
+    property: &str,
+    key: &str,
+    say: &dyn Fn(String) -> Error,
+) -> Result<String, Error> {
+    let value: Option<Value<'js>> = object
+        .get(property)
+        .catch(ctx)
+        .map_err(|e| say(describe(e)))?;
+    let value = value.ok_or_else(|| say(format!("`{key}` is missing")))?;
+    let word: Option<String> = value.get().ok();
+    word.filter(|word| !word.trim().is_empty())
+        .ok_or_else(|| say(format!("`{key}` is not a word")))
 }
 
 /// A script that failed, as its exception says it.
@@ -661,6 +938,104 @@ mod tests {
         assert_eq!(short, white, "#fff expands each digit");
         assert_eq!(Swatch::parse("ffffff"), None);
         assert_eq!(Swatch::parse("#fffff"), None);
+    }
+
+    #[test]
+    fn a_file_names_its_menus() {
+        let config = parse(
+            "export default { windows: { prompt: 'go:' }, menus: { \
+               power: { rows: [ \
+                 { label: 'Lock', keywords: 'lock screen', run: 'hyprlock' }, \
+                 { label: 'Exit', run: 'hyprctl dispatch exit' } ] }, \
+               wallpaper: { list: 'ls-walls', run: 'hypr-wp {payload} -p' }, \
+               notes: { prompt: 'note:', list: 'ls', run: 'x {label}' } } }",
+        )
+        .unwrap();
+        assert_eq!(config.windows.prompt, "go:");
+        let names: Vec<&str> = config.menus.iter().map(|menu| menu.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["power", "wallpaper", "notes"],
+            "in the file's order"
+        );
+        let power = &config.menus[0];
+        assert_eq!(power.prompt(), "power:", "a menu without a prompt is named");
+        assert_eq!(power.rows[0].keywords, "lock screen");
+        assert_eq!(power.rows[1].run, "hyprctl dispatch exit");
+        let wallpaper = &config.menus[1];
+        assert_eq!(
+            (wallpaper.list.as_deref(), wallpaper.run.as_deref()),
+            (Some("ls-walls"), Some("hypr-wp {payload} -p"))
+        );
+        assert!(wallpaper.rows.is_empty());
+        assert_eq!(config.menus[2].prompt(), "note:");
+        assert_eq!(Config::default().windows.prompt, "window:");
+        assert!(Config::default().menus.is_empty());
+    }
+
+    #[test]
+    fn a_menu_that_cannot_work_is_the_error() {
+        for (source, expected) in [
+            (
+                "export default { menus: [] }",
+                "`menus` is an object of menus",
+            ),
+            (
+                "export default { menus: { Wallpaper: {} } }",
+                "a menu is named \"Wallpaper\"",
+            ),
+            (
+                "export default { menus: { apps: { list: 'l', run: 'r' } } }",
+                "keep that name",
+            ),
+            (
+                "export default { menus: { w: {} } }",
+                "`menus.w` lists nothing",
+            ),
+            (
+                "export default { menus: { w: { list: 'l' } } }",
+                "`menus.w.run` is missing",
+            ),
+            (
+                "export default { menus: { w: { rows: [{ label: 'a', run: 'b' }], list: 'l' } } }",
+                "has `rows` and `list`",
+            ),
+            (
+                "export default { menus: { w: { rows: [{ label: 'a', run: 'b' }], run: 'x' } } }",
+                "`menus.w.run` is the line a listed row runs",
+            ),
+            (
+                "export default { menus: { w: { list: 'l', run: 'x {payload' } } }",
+                "has `{payload` that no brace closes",
+            ),
+            (
+                "export default { menus: { w: { list: 'l', run: 'x', tip: 1 } } }",
+                "`menus.w.tip` is not a setting (prompt, rows, list, run)",
+            ),
+            (
+                "export default { menus: { w: { rows: [{ label: 'a' }] } } }",
+                "`menus.w.rows[0].run` is missing",
+            ),
+            (
+                "export default { menus: { w: { rows: [{ run: 'x', nope: 1 }] } } }",
+                "`menus.w.rows[0].nope` is not a setting (label, keywords, run)",
+            ),
+            (
+                "export default { menus: { w: { rows: [{ label: ' ', run: 'x' }] } } }",
+                "`menus.w.rows[0].label` is not a word",
+            ),
+            (
+                "export default { windows: { prompt: 4 } }",
+                "`windows.prompt` is not a word",
+            ),
+            (
+                "export default { windows: { rows: 4 } }",
+                "`windows.rows` is not a setting (prompt)",
+            ),
+        ] {
+            let e = parse(source).unwrap_err();
+            assert!(e.message.contains(expected), "{source}: {e}");
+        }
     }
 
     #[test]
