@@ -255,7 +255,11 @@ pub(crate) fn popup_window(
                                         .iter()
                                         .filter(|c| c.workspace.id == id && c.is_on_screen())
                                         .collect();
-                                    mine.sort_by(|a, b| a.title.cmp(&b.title));
+                                    // Same apps side by side: the row reads
+                                    // as one program with its windows.
+                                    mine.sort_by(|a, b| {
+                                        a.class.cmp(&b.class).then_with(|| a.title.cmp(&b.title))
+                                    });
                                     mine.into_iter()
                                         .map(|client| chip(hypr.clone(), client))
                                         .collect::<Vec<_>>()
@@ -277,8 +281,9 @@ pub(crate) fn popup_window(
         .into_element()
 }
 
-/// One window of the workspace: its app's icon beside its title, and a
-/// press that brings it to the front.
+/// One window of the workspace: its app's icon, and a press that
+/// brings it to the front. The icon speaks alone — the row of them is
+/// the card's width — while a reader still hears the window's name.
 fn chip(hypr: Hyprland, client: &Client) -> nsh_core::element::AnyElement {
     let title = if client.title.is_empty() {
         client.class.clone()
@@ -287,13 +292,10 @@ fn chip(hypr: Hyprland, client: &Client) -> nsh_core::element::AnyElement {
     };
     let (chip_hypr, address) = (hypr.clone(), client.address.clone());
     view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .gap(px(theme::GAP))
+        .p(px(6.0))
         .rounded(px(theme::RADIUS))
+        .label(title)
         .child(client_icon(client))
-        .child(ui::text::ellipsis(title, theme::colors::TEXT))
         .on_press(move || {
             let hypr = chip_hypr.clone();
             let address = address.clone();
@@ -322,6 +324,8 @@ fn client_icon(client: &Client) -> nsh_core::element::AnyElement {
         return image(
             nsh_core::element::ImageSrc::from(path.to_string_lossy().into_owned()).size(size),
         )
+        .w(px(ICON))
+        .h(px(ICON))
         .into_element();
     }
     let initial = client
@@ -339,18 +343,18 @@ fn client_icon(client: &Client) -> nsh_core::element::AnyElement {
         .into_element()
 }
 
-/// The card around the workspace's clients, or a word where it has
-/// none.
+/// The row of the workspace's apps, or a word where it has none: as
+/// wide as its icons make it.
 fn card(
     rows: Vec<nsh_core::element::AnyElement>,
     id: i64,
     _side: Side,
 ) -> nsh_core::element::AnyElement {
     let mut card = view()
-        .w(px(280.0))
-        .flex_col()
+        .flex_row()
+        .items_center()
         .gap(px(theme::GAP))
-        .p(px(12.0))
+        .p(px(10.0))
         .rounded(px(theme::RADIUS))
         .bg(theme::colors::SURFACE)
         .border_1()

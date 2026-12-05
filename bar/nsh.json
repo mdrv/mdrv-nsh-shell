@@ -8,6 +8,17 @@
 		"windows": {
 			"overlay": true
 		},
-		"application": true
+		"application": true,
+		"fs": {
+			"read": [
+				"/usr/share/icons",
+				"/usr/share/pixmaps",
+				"/usr/local/share/icons",
+				"/usr/local/share/pixmaps",
+				"${homeDir}/.local/share/icons",
+				"${homeDir}/.local/share/pixmaps",
+				"${homeDir}/.icons"
+			]
+		}
 	}
 }

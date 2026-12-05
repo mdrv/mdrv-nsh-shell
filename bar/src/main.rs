@@ -72,6 +72,21 @@ fn run() -> std::process::ExitCode {
                 if let Some(windows) = capabilities.windows.as_mut() {
                     windows.overlay = true;
                 }
+                // The workspace card reads its apps' theme icons from the
+                // icon theme's directories; the icon lookup walks the XDG
+                // set, so the read roots name the same directories.
+                capabilities.fs.read = ["icons", "pixmaps"]
+                    .into_iter()
+                    .flat_map(|leaf| {
+                        let home = std::env::var("HOME").unwrap_or_default();
+                        [
+                            format!("/usr/share/{leaf}"),
+                            format!("/usr/local/share/{leaf}"),
+                            format!("{home}/.local/share/{leaf}"),
+                            format!("{home}/.{leaf}"),
+                        ]
+                    })
+                    .collect();
                 capabilities
             }),
         ),

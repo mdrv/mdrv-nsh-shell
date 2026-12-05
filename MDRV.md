@@ -87,3 +87,8 @@ the window beneath.
 - Relaunching the bar by hand kills the old one first; logs go under
   `target/logs/<name>.log`. A probe or a test app must be killed before
   the user touches the keyboard again.
+- An image read from disk (the workspace card's theme icons) needs a
+  `capabilities.fs.read` root that holds the file, and `Capabilities::all()`
+  grants none: without a root the load only warns (`js: … not granted`)
+  and the element paints nothing. `bar/src/main.rs` grants the XDG icon
+  directories; `bar/nsh.json` declares the same roots for a manifest run.
