@@ -106,9 +106,13 @@ rows, idle, caret, terminal), watched like the bar's.
 
 Two facts the next change should not relearn: closing the box quits
 Linux apps by default, so the root sets `QuitMode::Explicit` — the
-daemon must outlive its window; and a `.desktop` INI's header wins
+daemon must outlive its window; a `.desktop` INI's header wins
 over the action groups under it (an action group must not shadow the
-header), while `NoDisplay`, `Hidden` and a non-`Application` type lose.
+header), while `NoDisplay`, `Hidden` and a non-`Application` type
+lose; and the daemon holds its `/tmp/mdrv-launch.lock` itself,
+through a std (close-on-exec) file — a `flock` wrapper's lock would
+be inherited by every app the launcher starts, and one of them
+keeping it locked the daemon out forever.
 
 The corner rules: a low corner packs the whole stack — list, then the
 typed line — against the window's bottom edge and the keys' first hold

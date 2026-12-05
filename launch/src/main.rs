@@ -57,6 +57,19 @@ fn main() {
 /// The launcher itself: an engine, its window, and the state in between.
 fn run() {
     env_logger::init();
+    // One launcher at a time. The daemon holds the lock itself, with a
+    // std file (opened close-on-exec): an app the launcher starts would
+    // inherit a wrapper's lock and keep it past its own start, and no
+    // second launcher would ever open again.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/mdrv-launch.lock")
+        .expect("the launcher's lock file opens");
+    if lock.try_lock().is_err() {
+        eprintln!("mdrv-launch: another launcher holds /tmp/mdrv-launch.lock");
+        std::process::exit(2);
+    }
     nsh_platform_linux::run_app(
         nsh_platform_linux::AppSource::Rust(
             // Everything but the windows grant, which carries the
