@@ -20,6 +20,11 @@ use crate::{
     config::{Config, Corner},
 };
 
+/// The room a row of words keeps from the box's edge — the list's rows
+/// and the line being typed at end at the same line, so the box reads
+/// as one column of words.
+const ROW_PAD: f32 = 8.0;
+
 /// The corner's anchor, as the window model reads a corner.
 pub(crate) fn anchor(corner: Corner) -> WindowAnchor {
     match corner {
@@ -193,9 +198,9 @@ fn box_of(
         // wide the prompt before them is.
         .child(view().flex_row().items_center().child(ghost).child(field));
     let input_line = if config.corner.is_right() {
-        input_line.justify_end()
+        input_line.justify_end().pr(px(ROW_PAD))
     } else {
-        input_line
+        input_line.pl(px(ROW_PAD))
     };
     // The box itself is nothing — no fill, no edge — only the words,
     // carried by their shadow over whatever is on the screen. It fills
@@ -232,7 +237,7 @@ fn row(config: &Config, entry: &Entry, holding: bool) -> AnyElement {
     };
     let row = view()
         .flex_row()
-        .px(px(8.0))
+        .px(px(ROW_PAD))
         .py(px(4.0))
         .child(line(&entry.name, color, config));
     if config.corner.is_right() {
