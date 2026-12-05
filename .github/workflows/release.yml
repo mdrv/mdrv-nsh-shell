@@ -49,7 +49,7 @@ jobs:
         run: |
           for bin in mdrv-bar mdrv-launch; do
             ASSET="$bin-linux-$ARCH.tar.zst"
-            mkdir "dist/$bin"
+            mkdir -p "dist/$bin"
             cp "target/release/$bin" "dist/$bin/"
             tar -I "zstd -19 -T0" -cf "dist/$ASSET" -C "dist/$bin" "$bin"
             (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
