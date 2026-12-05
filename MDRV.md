@@ -104,6 +104,23 @@ the bind, and after `close_after` seconds without typing. Its settings
 live at `~/.config/mdrv-launch/config.ts` (prompt, font, colors, corner,
 rows, idle, caret, terminal), watched like the bar's.
 
+The box lists more than the applications. Its sources — `apps` by
+default, `windows` when the compositor's socket was found, and every
+`menus.<name>` of the settings — share one shape: a prompt, rows of
+label, detail and keywords, and a deed. `toggle` and `show` may name
+one (`mdrv-launch toggle windows`); `/` typed in the box lists them
+all; Backspace on an empty line walks back to `apps`. Every word of a
+query must be found — a prefix outranks a word's start, that a
+substring, that letters in order — and the search reads the label, the
+detail and the keywords alike. The windows source lists the mapped
+clients by their focus history, the held row starting on the second
+(the window that has focus needs no moving), and Enter sends
+`focuswindow address:…` — on the user's Lua compositor,
+`hl.dsp.focus({ window = … })`. A menu's static `rows` carry their own
+command; a `list` menu runs its command on every open (three seconds
+to answer), reads `label<TAB>payload` lines, and its `run` template's
+`{label}` and `{payload}` are quoted whole, one shell word each.
+
 Two facts the next change should not relearn: closing the box quits
 Linux apps by default, so the root sets `QuitMode::Explicit` — the
 daemon must outlive its window; a `.desktop` INI's header wins
@@ -113,6 +130,13 @@ lose; and the daemon holds its `/tmp/mdrv-launch.lock` itself,
 through a std (close-on-exec) file — a `flock` wrapper's lock would
 be inherited by every app the launcher starts, and one of them
 keeping it locked the daemon out forever.
+
+Two more of the same sort: a bare text never shrinks — its least width
+is its content's, whatever `min_w` says — so a long label sits in a
+view that shrinks for it, the words ending in an ellipsis while the
+detail beside them keeps its room; and the window's content is mounted
+once, so anything that must follow a signal — the prompt, the seen
+words, the list — reads it inside a `dynamic` of its own.
 
 The corner rules: a low corner packs the whole stack — list, then the
 typed line — against the window's bottom edge and the keys' first hold
