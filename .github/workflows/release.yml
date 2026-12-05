@@ -39,20 +39,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: mdrv-nsh-shell -> target
-      - run: cargo build --release -p mdrv-bar
-      # One archive per architecture, and what it summed to: a device
-      # installs the archive and reads the sum back before it trusts it.
+      - run: cargo build --release -p mdrv-bar -p mdrv-launch
+      # One archive per binary per architecture, and what each summed
+      # to: a device installs the archive and reads the sum back before
+      # it trusts it.
       - name: Pack
         env:
-          ASSET: mdrv-bar-linux-${{ matrix.arch }}.tar.zst
+          ARCH: ${{ matrix.arch }}
         run: |
-          mkdir dist
-          cp target/release/mdrv-bar dist/
-          tar -I "zstd -19 -T0" -cf "dist/$ASSET" -C dist mdrv-bar
-          (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
+          for bin in mdrv-bar mdrv-launch; do
+            ASSET="$bin-linux-$ARCH.tar.zst"
+            mkdir "dist/$bin"
+            cp "target/release/$bin" "dist/$bin/"
+            tar -I "zstd -19 -T0" -cf "dist/$ASSET" -C "dist/$bin" "$bin"
+            (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: mdrv-bar-linux-${{ matrix.arch }}
+          name: bins-linux-${{ matrix.arch }}
           path: mdrv-nsh-shell/dist/*
           if-no-files-found: error
 
@@ -70,7 +74,7 @@ jobs:
           path: mdrv-nsh-shell
       - uses: actions/download-artifact@v8
         with:
-          pattern: mdrv-bar-linux-*
+          pattern: bins-linux-*
           merge-multiple: true
           path: dist
       - name: The release
