@@ -100,7 +100,7 @@ for tofi: `mdrv-launch` runs the daemon, `mdrv-launch toggle|show|hide|reload`
 is the IPC a compositor bind sends (the socket is `mdrv-launch.sock` in the
 runtime directory). One layer window in a configurable corner (bottom
 right by default), keyboard exclusive while open, closed by Escape, by
-the bind, and after `close_after` seconds without typing. Its settings
+the bind, and after `close_after` seconds without typing or moving. Its settings
 live at `~/.config/mdrv-launch/config.ts` — prompt, font and colors,
 the corner, the typed line's caret, the `windows` prompt, and the
 `menus` — watched like the bar's.

@@ -202,6 +202,8 @@ pub fn Launch() -> impl IntoElement {
             return;
         }
         let _typed = state.query.get();
+        // Moving the keys is being there too: it re-arms the moment,
+        // or a list walked without typing closes under the walker.
         let mark = generation.get_untracked().wrapping_add(1);
         generation.set(mark);
         let open = state.open;

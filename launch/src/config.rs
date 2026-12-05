@@ -29,7 +29,7 @@
 //!   max_rows: 6,               // rows of results shown at once
 //!   preview: true,             // the held row's preview, in a window
 //!                              // of its own above the box
-//!   close_after: 5,            // s of no typing before it closes; 0 never
+//!   close_after: 5,            // s of no typing or moving before it closes; 0 never
 //!   caret: 4,                  // pt between the typing caret and the words
 //!                              // it follows; `false` hides the caret
 //!   watch: true,               // apply a change of the file while it runs
