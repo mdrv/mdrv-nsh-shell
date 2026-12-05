@@ -16,7 +16,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     config::Config,
-    source::{Deed, Preview, Row, Source, matching},
+    source::{Deed, Key, Preview, Row, Source, matching},
 };
 
 /// One application the launcher can run.
@@ -233,7 +233,15 @@ impl Source for Apps {
                 .get()
                 .iter()
                 .map(|entry| {
-                    let row = Row::plain(entry.name.clone(), Deed::App(entry.clone()));
+                    // A graphical program driven from the shell:
+                    // Ctrl+Enter runs it in the configured terminal.
+                    let row = Row::plain(entry.name.clone(), Deed::App(entry.clone())).on(
+                        Key::ControlEnter,
+                        Deed::App(Entry {
+                            terminal: true,
+                            ..entry.clone()
+                        }),
+                    );
                     if entry.icon.is_empty() {
                         return row;
                     }

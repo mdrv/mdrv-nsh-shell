@@ -54,8 +54,8 @@ impl Source for Windows {
         }))
     }
 
-    fn pick(&self, row: &Row, _config: &Config) -> bool {
-        let Deed::Focus(address) = &row.deed else {
+    fn pick(&self, deed: &Deed, _config: &Config) -> bool {
+        let Deed::Focus(address) = deed else {
             return false;
         };
         // A window that went while the box was open needs no focus; the

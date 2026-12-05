@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 use crate::{
     config,
     config::Config,
-    source::{Deed, Preview, Row, Source, matching},
+    source::{Deed, Key, Preview, Row, Source, matching},
 };
 
 /// A menu of the settings.
@@ -33,6 +33,9 @@ pub(crate) struct Menu {
     /// The shell line a listed row runs, `{label}` and `{payload}`
     /// standing for the row's.
     pub(crate) run: Option<String>,
+    /// The shell lines a listed row runs for the keys beyond Enter,
+    /// `{label}` and `{payload}` standing for the row's.
+    pub(crate) alt_runs: Vec<(Key, String)>,
     /// Whether the listed rows carry their payload as the picture the
     /// preview window shows.
     pub(crate) preview: bool,
@@ -58,6 +61,8 @@ pub(crate) struct Written {
     pub(crate) keywords: String,
     /// The shell line picking the row runs.
     pub(crate) run: String,
+    /// The shell lines the row's other keys run, beyond `run`.
+    pub(crate) alternates: Vec<(Key, String)>,
 }
 
 impl Menu {
@@ -131,6 +136,7 @@ impl Source for MenuSource {
                     listed_row(
                         line,
                         self.menu.run.as_deref().unwrap_or(""),
+                        &self.menu.alt_runs,
                         self.menu.preview,
                     )
                 })
@@ -174,12 +180,16 @@ impl Source for MenuSource {
 /// A row of the settings as the box shows it: the label, the keywords
 /// to match, and the line picking it runs.
 fn written_row(written: &Written) -> Row {
-    Row::new(
+    let mut row = Row::new(
         written.label.clone(),
         None,
         &written.keywords,
         Deed::Shell(written.run.clone()),
-    )
+    );
+    for (key, line) in &written.alternates {
+        row = row.on(*key, Deed::Shell(line.clone()));
+    }
+    row
 }
 
 /// The rows the menu's function computes: the settings are read and run
@@ -195,7 +205,7 @@ fn compute(menu: &Menu) -> Result<Vec<Written>, String> {
 /// field, or the payload when there is no third ([`Preview::Image`]):
 /// a thumbnail, when the payload is a file too big to load whole at
 /// every hold.
-fn listed_row(line: &str, run: &str, preview: bool) -> Option<Row> {
+fn listed_row(line: &str, run: &str, alt_runs: &[(Key, String)], preview: bool) -> Option<Row> {
     // An optional third field: the picture the preview window shows —
     // a thumbnail, when the payload itself is a file too big to load
     // at every hold. Without it the payload stands in.
@@ -205,7 +215,10 @@ fn listed_row(line: &str, run: &str, preview: bool) -> Option<Row> {
         (Some(word), None, None) => (word, word, None),
         _ => return None,
     };
-    let row = Row::plain(label, Deed::Shell(fill(run, label, payload)));
+    let mut row = Row::plain(label, Deed::Shell(fill(run, label, payload)));
+    for (key, alt) in alt_runs {
+        row = row.on(*key, Deed::Shell(fill(alt, label, payload)));
+    }
     Some(match preview {
         true => row.with_preview(Preview::Image(shown.unwrap_or(payload).to_owned())),
         false => row,
@@ -309,6 +322,7 @@ mod tests {
         let row = listed_row(
             "shore.jxl · mist\t/x/b/shore.jxl",
             "hypr-wp {payload}",
+            &[],
             false,
         )
         .unwrap();
@@ -316,7 +330,7 @@ mod tests {
         assert_eq!(row.detail, None);
         assert_eq!(row.deed, Deed::Shell("hypr-wp '/x/b/shore.jxl'".to_owned()));
         // No tab: the whole line is the payload, quoted.
-        let row = listed_row("/x/b/unsplash cPcc.avif", "hypr-wp {payload}", false).unwrap();
+        let row = listed_row("/x/b/unsplash cPcc.avif", "hypr-wp {payload}", &[], false).unwrap();
         assert_eq!(row.label, "/x/b/unsplash cPcc.avif");
         assert_eq!(
             row.deed,
@@ -328,6 +342,7 @@ mod tests {
         let row = listed_row(
             "shore\t/x/w/shore.jxl\t/x/t/shore.png",
             "hypr-wp {payload}",
+            &[],
             true,
         )
         .unwrap();
@@ -340,16 +355,38 @@ mod tests {
         let row = listed_row(
             "shore\t/x/w/shore.jxl\t/x/t/shore.png",
             "hypr-wp {payload}",
+            &[],
             false,
         )
         .unwrap();
         assert_eq!(row.preview, None);
-        let row = listed_row("only a label\t", "echo {payload}", false).unwrap();
+        let row = listed_row("only a label\t", "echo {payload}", &[], false).unwrap();
         assert_eq!(row.deed, Deed::Shell("echo 'only a label'".to_owned()));
         assert!(
-            listed_row("  \t  ", "echo", false).is_none(),
+            listed_row("  \t  ", "echo", &[], false).is_none(),
             "a blank line is no row"
         );
+    }
+
+    #[test]
+    fn a_listed_row_carries_the_keys_beyond_enter() {
+        let row = listed_row(
+            "shore\t/x/w/shore.jxl",
+            "wp {payload}",
+            &[(Key::Tab, "wl-copy {payload}".to_owned())],
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            row.deed_for(Key::Tab),
+            Deed::Shell("wl-copy '/x/w/shore.jxl'".to_owned())
+        );
+        assert_eq!(
+            row.deed_for(Key::Enter),
+            Deed::Shell("wp '/x/w/shore.jxl'".to_owned())
+        );
+        // No line for the key: nothing, and the box stays.
+        assert_eq!(row.deed_for(Key::ControlEnter), Deed::None);
     }
 
     #[test]

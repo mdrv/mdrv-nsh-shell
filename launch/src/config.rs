@@ -43,8 +43,11 @@
 //!                              // is what the preview shows
 //!       preview: true,         // its payload shows as a picture
 //!       run: "hypr-wp {payload}", // {label} and {payload}: one quoted word each
+//!       tab_run: "wl-copy {payload}", // keys beyond Enter: ctrl_run,
+//!                                    // shift_run, alt_run, tab_run
 //!     },
 //!     power: {                 // rows written here; `run` is a shell line
+//!                              // and each row may also `ctrl`, `shift`, `alt`, `tab`
 //!       rows: [
 //!         { label: "Lock", keywords: "lock screen", run: "hyprlock" },
 //!         { label: "Exit", run: "hyprctl dispatch exit" },
@@ -76,7 +79,10 @@ use std::{
 use nsh_core::{Color, element::rgba};
 use rquickjs::{CatchResultExt, CaughtError, Context, Module, Runtime, Value};
 
-use crate::menus::{Menu, MenuRows, Written};
+use crate::{
+    menus::{Menu, MenuRows, Written},
+    source::Key,
+};
 
 /// Which corner of the screen the box tucks into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -826,6 +832,7 @@ fn menu<'js>(
         rows: MenuRows::Written(Vec::new()),
         list: None,
         run: None,
+        alt_runs: Vec::new(),
         preview: false,
     };
     for setting in object.keys::<String>() {
@@ -867,16 +874,43 @@ fn menu<'js>(
                     say,
                 )?)
             }
+            "ctrl_run" | "shift_run" | "alt_run" | "tab_run" => {
+                let value: Option<Value<'js>> = object
+                    .get(&setting)
+                    .catch(ctx)
+                    .map_err(|e| say(describe(e)))?;
+                if let Some(value) = value {
+                    let line = value
+                        .get::<Option<String>>()
+                        .ok()
+                        .flatten()
+                        .filter(|line| !line.trim().is_empty())
+                        .ok_or_else(|| say(format!("`menus.{name}.{setting}` is not a word")))?;
+                    let key = match setting.as_str() {
+                        "ctrl_run" => Key::ControlEnter,
+                        "shift_run" => Key::ShiftEnter,
+                        "alt_run" => Key::AltEnter,
+                        _ => Key::Tab,
+                    };
+                    menu.alt_runs.push((key, line));
+                }
+            }
             other => {
                 return Err(say(format!(
                     "`menus.{name}.{other}` is not a setting (prompt, preview, rows, \
-                     list, run)"
+                     list, run, ctrl_run, shift_run, alt_run, tab_run)"
                 )));
             }
         }
     }
     let key = format!("menus.{name}");
     match (&menu.rows, &menu.list, &menu.run) {
+        (_, None, None) if !menu.alt_runs.is_empty() => {
+            let alt = alt_run_name(menu.alt_runs[0].0);
+            return Err(say(format!(
+                "`{key}.{alt}` is the line a listed row runs: `rows` carry their own"
+            )));
+        }
         (MenuRows::Written(rows), None, None) if !rows.is_empty() => {}
         (MenuRows::Computed, None, None) => {}
         (MenuRows::Written(rows), list, _run) if !rows.is_empty() && list.is_some() => {
@@ -913,6 +947,17 @@ fn menu<'js>(
         }
     }
     Ok(menu)
+}
+
+/// The settings' word for the key, in the errors and the header.
+fn alt_run_name(key: Key) -> &'static str {
+    match key {
+        Key::ControlEnter => "ctrl_run",
+        Key::ShiftEnter => "shift_run",
+        Key::AltEnter => "alt_run",
+        Key::Tab => "tab_run",
+        Key::Enter => "run",
+    }
 }
 
 /// What the `rows` of the menu `name` is: rows written in the file, or
@@ -976,6 +1021,7 @@ fn a_written<'js>(
         label: String::new(),
         keywords: String::new(),
         run: String::new(),
+        alternates: Vec::new(),
     };
     for setting in row.keys::<String>() {
         let setting = setting.catch(ctx).map_err(|e| say(describe(e)))?;
@@ -985,9 +1031,29 @@ fn a_written<'js>(
                 written.keywords = a_word(ctx, row, "keywords", &format!("{key}.keywords"), say)?
             }
             "run" => written.run = a_word(ctx, row, "run", &format!("{key}.run"), say)?,
+            "ctrl" | "shift" | "alt" | "tab" => {
+                let value: Option<Value<'js>> =
+                    row.get(&setting).catch(ctx).map_err(|e| say(describe(e)))?;
+                if let Some(value) = value {
+                    let line = value
+                        .get::<Option<String>>()
+                        .ok()
+                        .flatten()
+                        .filter(|line| !line.trim().is_empty())
+                        .ok_or_else(|| say(format!("`{key}.{setting}` is not a word")))?;
+                    let at = match setting.as_str() {
+                        "ctrl" => Key::ControlEnter,
+                        "shift" => Key::ShiftEnter,
+                        "alt" => Key::AltEnter,
+                        _ => Key::Tab,
+                    };
+                    written.alternates.push((at, line));
+                }
+            }
             other => {
                 return Err(say(format!(
-                    "`{key}.{other}` is not a setting (label, keywords, run)"
+                    "`{key}.{other}` is not a setting (label, keywords, run, ctrl, shift, \
+                     alt, tab)"
                 )));
             }
         }
@@ -1187,7 +1253,8 @@ mod tests {
             ),
             (
                 "export default { menus: { w: { list: 'l', run: 'x', tip: 1 } } }",
-                "`menus.w.tip` is not a setting (prompt, preview, rows, list, run)",
+                "`menus.w.tip` is not a setting (prompt, preview, rows, list, run, \
+                     ctrl_run, shift_run, alt_run, tab_run)",
             ),
             (
                 "export default { menus: { w: { rows: [{ label: 'a' }] } } }",
@@ -1195,7 +1262,7 @@ mod tests {
             ),
             (
                 "export default { menus: { w: { rows: [{ run: 'x', nope: 1 }] } } }",
-                "`menus.w.rows[0].nope` is not a setting (label, keywords, run)",
+                "`menus.w.rows[0].nope` is not a setting (label, keywords, run, ctrl, shift, alt, tab)",
             ),
             (
                 "export default { menus: { w: { rows: [{ label: ' ', run: 'x' }] } } }",
@@ -1308,6 +1375,66 @@ mod tests {
             e.message.contains("`preview_roots[0]` is not a directory"),
             "{}",
             e.message
+        );
+    }
+
+    #[test]
+    fn a_row_carries_the_keys_beyond_enter() {
+        let config = parse(
+            "export default { menus: { m: { rows: [{ label: \"L\", run: \"r\", ctrl: \"cr\", tab: \"tr\" }] } } }",
+        )
+        .unwrap();
+        let MenuRows::Written(rows) = &config.menus[0].rows else {
+            panic!("the written rows are gone");
+        };
+        assert_eq!(
+            rows[0].alternates,
+            vec![
+                (Key::ControlEnter, "cr".to_owned()),
+                (Key::Tab, "tr".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_row_key_beyond_the_rows_shape_is_refused() {
+        let message = parse(
+            "export default { menus: { m: { rows: [{ label: \"L\", run: \"r\", enter: \"e\" }] } } }",
+        )
+        .unwrap_err()
+        .message;
+        assert!(
+            message.contains(
+                "`menus.m.rows[0].enter` is not a setting (label, keywords, run, ctrl, shift, alt, tab)"
+            ),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_listed_menu_carries_the_keys_beyond_enter() {
+        let config = parse(
+            "export default { menus: { m: { list: \"ls\", run: \"echo {label}\", ctrl_run: \"echo c {payload}\" } } }",
+        )
+        .unwrap();
+        assert_eq!(
+            config.menus[0].alt_runs,
+            vec![(Key::ControlEnter, "echo c {payload}".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_rows_menu_carries_no_alt_run() {
+        let message = parse(
+            "export default { menus: { m: { rows: [{ label: \"L\", run: \"r\" }], ctrl_run: \"echo c\" } } }",
+        )
+        .unwrap_err()
+        .message;
+        assert!(
+            message.contains(
+                "`menus.m.ctrl_run` is the line a listed row runs: `rows` carry their own"
+            ),
+            "{message}"
         );
     }
 }

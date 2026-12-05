@@ -20,7 +20,7 @@ use nsh_tray::model::theme_icon;
 
 use crate::{
     config::{Config, Corner},
-    shell::{self, State},
+    shell::State,
     source::{Preview, Row},
 };
 
@@ -227,7 +227,6 @@ fn box_of(config: &Config, state: State, rows: Memo<Vec<Row>>) -> AnyElement {
             // wherever the corner paints it.
             state.selected.set(0);
         })
-        .on_submit(move |_: &str| shell::accept(state, rows))
         // The field takes the keyboard once the box shows; without it
         // the keys reach the app and land nowhere (a global `on_key`
         // still hears them — Escape works — but nothing to type in).

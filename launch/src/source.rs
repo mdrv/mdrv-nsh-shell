@@ -43,6 +43,17 @@ pub(crate) enum Preview {
     Icon(String),
 }
 
+/// The key pressed on a held row: `Enter` asks for the row's own
+/// deed, the rest for an alternate one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Key {
+    Enter,
+    ControlEnter,
+    ShiftEnter,
+    AltEnter,
+    Tab,
+}
+
 /// One row of a source's list.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Row {
@@ -59,6 +70,8 @@ pub(crate) struct Row {
     /// What the preview window shows while the keys hold the row, or
     /// none.
     pub(crate) preview: Option<Preview>,
+    /// What the row does for the keys beyond Enter, or none.
+    pub(crate) alternates: Vec<(Key, Deed)>,
 }
 
 impl Row {
@@ -84,6 +97,7 @@ impl Row {
             search,
             deed,
             preview: None,
+            alternates: Vec::new(),
         }
     }
 
@@ -96,6 +110,28 @@ impl Row {
     pub(crate) fn with_preview(mut self, preview: Preview) -> Self {
         self.preview = Some(preview);
         self
+    }
+
+    /// What the row does when `key` is pressed on it, beyond its own
+    /// deed.
+    pub(crate) fn on(mut self, key: Key, deed: Deed) -> Self {
+        self.alternates.push((key, deed));
+        self
+    }
+
+    /// The deed the key asks of the row: its own for `Enter`, else the
+    /// alternate carrying the key, else nothing — nothing closes
+    /// nothing.
+    pub(crate) fn deed_for(&self, key: Key) -> Deed {
+        match key {
+            Key::Enter => self.deed.clone(),
+            _ => self
+                .alternates
+                .iter()
+                .find(|(at, _)| *at == key)
+                .map(|(_, deed)| deed.clone())
+                .unwrap_or(Deed::None),
+        }
     }
 }
 
@@ -125,10 +161,10 @@ pub(crate) trait Source {
         0
     }
 
-    /// Does what a picked `row` says; `false` when it could not, and the
-    /// box stays.
-    fn pick(&self, row: &Row, config: &Config) -> bool {
-        match &row.deed {
+    /// Does what the picked `deed` says; `false` when it could not,
+    /// and the box stays.
+    fn pick(&self, deed: &Deed, config: &Config) -> bool {
+        match deed {
             Deed::App(entry) => crate::apps::run(entry, &config.terminal)
                 .inspect_err(|e| log::error!("running {}: {e}", entry.name))
                 .is_ok(),

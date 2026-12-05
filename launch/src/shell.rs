@@ -14,7 +14,7 @@ use nsh_core::{
 use crate::{
     config, ipc,
     ipc::{Command, Item, Word},
-    source::{Deed, Preview, Row, Sources, switcher},
+    source::{Deed, Key, Preview, Row, Sources, switcher},
     ui,
 };
 
@@ -173,6 +173,27 @@ pub fn Launch() -> impl IntoElement {
             },
             move |_| state.open.set(false),
         );
+        // Enter, its shifted cousins, and Tab ask the held row what
+        // each does — the row's own deed for Enter, an alternate one
+        // for the rest, nothing where the row carries none. The key
+        // goes no further: a plain Return would reach the field and
+        // submit twice.
+        for (name, key) in [
+            ("return", Key::Enter),
+            ("ctrl+return", Key::ControlEnter),
+            ("shift+return", Key::ShiftEnter),
+            ("alt+return", Key::AltEnter),
+            ("tab", Key::Tab),
+        ] {
+            on_key_with(
+                name,
+                KeyOptions {
+                    when: When::Always,
+                    ..Default::default()
+                },
+                move |_| accept_with(state, rows, key),
+            );
+        }
         // Backspace on nothing typed puts the launcher away: opened by
         // a keybind, there is no source to go back to. The key goes on
         // to the field, which deletes with it whenever something is
@@ -346,15 +367,18 @@ fn enter(state: &State, name: &str) {
     state.field.focus();
 }
 
-/// Does what the row the keys hold says — a source of the switcher
-/// becomes the active one — and puts the box away when it is done.
-pub(crate) fn accept(state: State, rows: Memo<Vec<Row>>) {
+/// Does what `key` pressed on the held row says — the row's own deed
+/// for `Enter`, an alternate one for the rest — a source of the
+/// switcher becomes the active one — and puts the box away when it is
+/// done, never when the row carries no deed for the key.
+pub(crate) fn accept_with(state: State, rows: Memo<Vec<Row>>, key: Key) {
     let shown = rows.get_untracked();
     if shown.is_empty() {
         return;
     }
     let row = &shown[state.selected.get_untracked().min(shown.len() - 1)];
-    match &row.deed {
+    let deed = row.deed_for(key);
+    match &deed {
         Deed::Switch(name) => enter(&state, name),
         Deed::None => {}
         Deed::App(_) | Deed::Shell(_) | Deed::Focus(_) => {
@@ -365,7 +389,7 @@ pub(crate) fn accept(state: State, rows: Memo<Vec<Row>>) {
             else {
                 return;
             };
-            if source.pick(row, &state.config.get_untracked()) {
+            if source.pick(&deed, &state.config.get_untracked()) {
                 state.open.set(false);
             }
         }
@@ -373,7 +397,7 @@ pub(crate) fn accept(state: State, rows: Memo<Vec<Row>>) {
 }
 
 /// Moves the held rank by `step`, around the ends the way `tofi` cycles.
-/// The keys hold a rank of the window that shows, not the whole list.
+/// The keys hold the whole list.
 fn step(selected: &Signal<usize>, step: isize, rows: &Memo<Vec<Row>>) {
     let count = rows.get_untracked().len();
     if count == 0 {
