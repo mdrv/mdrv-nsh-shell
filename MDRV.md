@@ -103,7 +103,15 @@ right by default), keyboard exclusive while open, closed by Escape, by
 the bind, and after `close_after` seconds without typing or moving. Its settings
 live at `~/.config/mdrv-launch/config.ts` — prompt, font and colors,
 the corner, the typed line's caret, the `windows` prompt, and the
-`menus` — watched like the bar's.
+`menus` — watched like the bar's. Beside them the launcher keeps its
+TypeScript schema (`mdrv-launch.d.ts` and a `tsconfig.json` that
+reads it), rewritten whenever they differ from its own: an editor
+typing the file walks with the launcher's rules, the settings wrapped
+in `defineConfig` to be checked — a wrapper the launcher itself sees
+through. The launcher never reads types: its own rules still refuse
+an unknown key or a wrong shape at load. `mdrv-launch check` applies
+those rules and, when `tsc` is installed, the TypeScript's too,
+saying what each finds.
 
 The settings' tongue: TypeScript by syntax, QuickJS by execution —
 nsh's compiler strips the types and the daemon's embedded engine runs

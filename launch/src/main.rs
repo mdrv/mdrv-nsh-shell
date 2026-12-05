@@ -39,6 +39,9 @@ enum Command {
     Hide,
     /// Read the configuration file again and apply it.
     Reload,
+    /// Check the settings file: the launcher's own rules, and the
+    /// TypeScript's when `tsc` is installed.
+    Check,
 }
 
 fn main() {
@@ -52,6 +55,10 @@ fn main() {
         std::process::exit(2);
     };
     let (command, source) = match command {
+        Command::Check => {
+            check();
+            return;
+        }
         Command::Toggle { source } => (ipc::Command::Toggle, source),
         Command::Show { source } => (ipc::Command::Show, source),
         Command::Hide => (ipc::Command::Hide, None),
@@ -60,6 +67,56 @@ fn main() {
     if let Err(e) = ipc::send(&path, ipc::Word { command, source }) {
         log::error!("the launcher is not answering on {}: {e}", path.display());
         std::process::exit(2);
+    }
+}
+
+/// The checker: the launcher's own rules on the settings file, and
+/// the TypeScript's when `tsc` is there to apply them.
+fn check() {
+    env_logger::init();
+    // The schema the running launcher keeps beside the settings, so
+    // what `tsc` reads are this binary's rules even when it is not
+    // running.
+    if let Err(e) = mdrv_launch::write_schema() {
+        log::error!("the schema cannot be written: {e}");
+        std::process::exit(2);
+    }
+    let mut ok = true;
+    match mdrv_launch::check_settings() {
+        Ok(()) => println!("settings: ok"),
+        Err(message) => {
+            eprintln!("{message}");
+            ok = false;
+        }
+    }
+    match mdrv_launch::settings_dir() {
+        Some(dir) => {
+            let tsconfig = dir.join("tsconfig.json");
+            match std::process::Command::new("tsc")
+                .arg("--noEmit")
+                .arg("--pretty")
+                .arg("false")
+                .arg("-p")
+                .arg(&tsconfig)
+                .status()
+            {
+                Ok(status) if status.success() => println!("typescript: ok"),
+                Ok(status) => {
+                    eprintln!(
+                        "typescript: tsc found faults ({})",
+                        status.code().unwrap_or(-1)
+                    );
+                    ok = false;
+                }
+                Err(_) => {
+                    println!("typescript: `tsc` is not here to run; the editor's types still hold")
+                }
+            }
+        }
+        None => println!("typescript: no settings directory to point tsc at"),
+    }
+    if !ok {
+        std::process::exit(1);
     }
 }
 
@@ -78,6 +135,12 @@ fn run() {
     if lock.try_lock().is_err() {
         eprintln!("mdrv-launch: another launcher holds /tmp/mdrv-launch.lock");
         std::process::exit(2);
+    }
+    // The schema beside the settings: what an editor types of them
+    // walks with this binary's rules. A failure of it is no reason to
+    // stay closed.
+    if let Err(e) = mdrv_launch::write_schema() {
+        log::warn!("the schema cannot be written: {e}");
     }
     nsh_platform_linux::run_app(
         nsh_platform_linux::AppSource::Rust(

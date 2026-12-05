@@ -17,7 +17,7 @@
 //! fill a menu, `run` the line a choice becomes.
 //!
 //! ```ts
-//! export default {
+//! export default defineConfig({
 //!   prompt: "run:",            // shown before what is typed
 //!   font: "JetBrainsMono Nerd Font, JetBrains Mono, monospace",
 //!   font_size: 16,             // points
@@ -68,7 +68,7 @@
 //!     shadow: "#000000",     // the text's shadow
 //!   },
 //!   shadow: { opacity: 1.0, offset: 2.0, blur: 4.0 }, // the text's
-//! };
+//! });
 //! ```
 
 use std::{
@@ -663,6 +663,11 @@ where
     let context = Context::full(&runtime).map_err(|e| say(format!("QuickJS: {e}")))?;
     context.with(|ctx| {
         let failed = |e: CaughtError<'_>| say(describe(e));
+        // The settings may wrap themselves in `defineConfig`, the
+        // wrapper an editor's types know: a global of nothing, the
+        // value seen through.
+        ctx.eval::<(), _>("globalThis.defineConfig = (config) => config")
+            .map_err(|e| say(format!("{e}")))?;
         let (evaluated, promise) = Module::declare(ctx.clone(), "config.js", module)
             .catch(&ctx)
             .map_err(failed)?
@@ -1514,6 +1519,85 @@ mod tests {
         assert!(
             message.contains("`menus.m.keep_open` is not a list of keys"),
             "{message}"
+        );
+    }
+
+    #[test]
+    fn a_define_config_wrapping_is_seen_through() {
+        let config = parse(
+            "export default defineConfig({ menus: { m: { rows: [{ label: \"L\", run: \"r\" }] } } })",
+        )
+        .unwrap();
+        let MenuRows::Written(rows) = &config.menus[0].rows else {
+            panic!("the menu's rows are not written rows");
+        };
+        assert_eq!(rows[0].label, "L");
+        assert_eq!(rows[0].run, "r");
+    }
+
+    #[test]
+    fn the_schema_names_every_setting_the_launcher_reads() {
+        let schema = include_str!("../mdrv-launch.d.ts");
+        for word in [
+            "prompt",
+            "font",
+            "font_size",
+            "line_height",
+            "width",
+            "gap",
+            "clearance",
+            "corner",
+            "max_rows",
+            "close_after",
+            "caret",
+            "watch",
+            "terminal",
+            "preview_roots",
+            "windows",
+            "menus",
+            "preview",
+            "colors",
+            "shadow",
+        ] {
+            assert!(
+                schema.contains(&format!("{word}?")),
+                "the schema does not name the setting `{word}`"
+            );
+        }
+        for word in [
+            "prompt",
+            "preview",
+            "rows",
+            "list",
+            "run",
+            "ctrl_run",
+            "shift_run",
+            "alt_run",
+            "tab_run",
+            "keep_open",
+        ] {
+            assert!(
+                schema.contains(&format!("{word}?")),
+                "the schema does not name the menu setting `{word}`"
+            );
+        }
+        for word in [
+            "label:",
+            "keywords?",
+            "run:",
+            "ctrl?",
+            "shift?",
+            "alt?",
+            "tab?",
+        ] {
+            assert!(
+                schema.contains(word),
+                "the schema does not name the row's field `{word}`"
+            );
+        }
+        assert!(
+            schema.contains("declare function defineConfig"),
+            "the schema does not declare `defineConfig`"
         );
     }
 }

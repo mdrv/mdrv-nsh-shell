@@ -27,7 +27,10 @@
 //!
 //! `shell` owns the state, `config` the settings file
 //! (`~/.config/mdrv-launch/config.ts`), `ui` the look, and `ipc` the
-//! command socket (`mdrv-launch toggle`).
+//! command socket (`mdrv-launch toggle`). Beside the settings it
+//! keeps its TypeScript schema ([`write_schema`]), and
+//! `mdrv-launch check` applies the settings' rules ([`check_settings`])
+//! and, when `tsc` is installed, the schema's too.
 
 #[native_module("mdrv-launch/native")]
 fn native(registry: &mut Registry) {
@@ -58,4 +61,54 @@ pub fn preview_roots() -> Vec<String> {
                 .unwrap_or_default()
         })
         .unwrap_or_default()
+}
+
+/// The settings' directory, or none when `HOME` is not known.
+pub fn settings_dir() -> Option<std::path::PathBuf> {
+    config::dir()
+}
+
+/// Writes the settings' TypeScript schema beside them —
+/// `mdrv-launch.d.ts` and a `tsconfig.json` that reads it — so what an
+/// editor types of the settings walks with this binary's rules. Both
+/// are written only when they differ from what is there.
+pub fn write_schema() -> std::io::Result<()> {
+    let Some(dir) = config::dir() else {
+        return Err(std::io::Error::other(
+            "the settings' directory is not known",
+        ));
+    };
+    std::fs::create_dir_all(&dir)?;
+    const TSCONFIG: &str = r#"{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "skipLibCheck": true
+  },
+  "files": ["config.ts", "mdrv-launch.d.ts"]
+}
+"#;
+    write_if_changed(
+        &dir.join("mdrv-launch.d.ts"),
+        include_str!("../mdrv-launch.d.ts"),
+    )?;
+    write_if_changed(&dir.join("tsconfig.json"), TSCONFIG)?;
+    Ok(())
+}
+
+fn write_if_changed(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    if std::fs::read_to_string(path).is_ok_and(|had| had == contents) {
+        return Ok(());
+    }
+    std::fs::write(path, contents)
+}
+
+/// The launcher's own rules on the settings file — what the daemon
+/// refuses at load, nothing of the types.
+pub fn check_settings() -> Result<(), String> {
+    let path = config::path().ok_or_else(|| "the settings' directory is not known".to_owned())?;
+    config::read(&path).map(|_| ()).map_err(|e| e.message)
 }
