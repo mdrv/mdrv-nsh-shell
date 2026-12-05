@@ -7,6 +7,15 @@
 //! the file gets wrong is reported with its line, and the launcher keeps
 //! the settings it had.
 //!
+//! The tongue's bounds: the file may compute its values — a prompt
+//! from the hour, a menu built from a table — what it may not do is
+//! reach the machine. Bun is a runtime one installs, not an engine
+//! one embeds, so it stays outside the daemon, welcome there like nu
+//! or python as any other interpreter: a hand's scripting (a
+//! wallpaper walker, a device list) stays a script of its own, and
+//! the settings only aim it — `list` names the command whose lines
+//! fill a menu, `run` the line a choice becomes.
+//!
 //! ```ts
 //! export default {
 //!   prompt: "run:",            // shown before what is typed

@@ -101,8 +101,19 @@ is the IPC a compositor bind sends (the socket is `mdrv-launch.sock` in the
 runtime directory). One layer window in a configurable corner (bottom
 right by default), keyboard exclusive while open, closed by Escape, by
 the bind, and after `close_after` seconds without typing. Its settings
-live at `~/.config/mdrv-launch/config.ts` (prompt, font, colors, corner,
-rows, idle, caret, terminal), watched like the bar's.
+live at `~/.config/mdrv-launch/config.ts` — prompt, font and colors,
+the corner, the typed line's caret, the `windows` prompt, and the
+`menus` — watched like the bar's.
+
+The settings' tongue: TypeScript by syntax, QuickJS by execution —
+nsh's compiler strips the types and the daemon's embedded engine runs
+it, the engine the bar's config rides. The file may compute its
+values; what it may not do is reach the machine. Bun is a runtime one
+installs, not an engine one embeds, so it stays outside the daemon —
+and is welcome there, like nu or python, as any other interpreter: a
+hand's scripting (a wallpaper walker, a device list) stays a script of
+its own, and the settings only aim it, `list` naming the command whose
+lines fill a menu and `run` the line a choice becomes.
 
 The box lists more than the applications. Its sources — `apps` by
 default, `windows` when the compositor's socket was found, and every
