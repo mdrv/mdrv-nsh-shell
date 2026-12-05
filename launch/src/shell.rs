@@ -38,6 +38,10 @@ pub(crate) struct State {
     /// What the row the keys hold shows in the preview window across
     /// the corner, or none — then the window stays closed.
     pub(crate) held: Signal<Option<Preview>>,
+    /// The closing moment: what is typed, the held rank's move, and a
+    /// run that keeps the box open each re-arm it; the one that
+    /// outlives them all closes the box.
+    pub(crate) moment: Signal<u64>,
     /// The line being typed at, to focus again whenever the box opens or
     /// the source changes: a submit's turn takes the entry's focus with
     /// it, and the words a hand types then land nowhere.
@@ -78,6 +82,7 @@ pub fn Launch() -> impl IntoElement {
         query: signal(String::new()),
         selected: signal(0),
         held: signal(None),
+        moment: signal(0_u64),
         field: element_ref(),
     };
 
@@ -226,6 +231,8 @@ pub fn Launch() -> impl IntoElement {
         // Moving the keys is being there too: it re-arms the moment,
         // or a list walked without typing closes under the walker.
         let _moved = state.selected.get();
+        // A run that keeps the box open is being there too.
+        let _ran = state.moment.get();
         let mark = generation.get_untracked().wrapping_add(1);
         generation.set(mark);
         let open = state.open;
@@ -390,7 +397,13 @@ pub(crate) fn accept_with(state: State, rows: Memo<Vec<Row>>, key: Key) {
                 return;
             };
             if source.pick(&deed, &state.config.get_untracked()) {
-                state.open.set(false);
+                if row.keeps(key) {
+                    state
+                        .moment
+                        .set(state.moment.get_untracked().wrapping_add(1));
+                } else {
+                    state.open.set(false);
+                }
             }
         }
     }

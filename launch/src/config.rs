@@ -45,6 +45,7 @@
 //!       run: "hypr-wp {payload}", // {label} and {payload}: one quoted word each
 //!       tab_run: "wl-copy {payload}", // keys beyond Enter: ctrl_run,
 //!                                    // shift_run, alt_run, tab_run
+//!       keep_open: ["tab"],    // keys that run and leave the box open
 //!     },
 //!     power: {                 // rows written here; `run` is a shell line
 //!                              // and each row may also `ctrl`, `shift`, `alt`, `tab`
@@ -833,6 +834,7 @@ fn menu<'js>(
         list: None,
         run: None,
         alt_runs: Vec::new(),
+        keep_open: Vec::new(),
         preview: false,
     };
     for setting in object.keys::<String>() {
@@ -895,10 +897,11 @@ fn menu<'js>(
                     menu.alt_runs.push((key, line));
                 }
             }
+            "keep_open" => menu.keep_open = a_keys(ctx, object, name, say)?,
             other => {
                 return Err(say(format!(
                     "`menus.{name}.{other}` is not a setting (prompt, preview, rows, \
-                     list, run, ctrl_run, shift_run, alt_run, tab_run)"
+                     list, run, ctrl_run, shift_run, alt_run, tab_run, keep_open)"
                 )));
             }
         }
@@ -958,6 +961,46 @@ fn alt_run_name(key: Key) -> &'static str {
         Key::Tab => "tab_run",
         Key::Enter => "run",
     }
+}
+
+/// The keys a menu's `keep_open` names, or none.
+fn a_keys<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    object: &rquickjs::Object<'js>,
+    name: &str,
+    say: &dyn Fn(String) -> Error,
+) -> Result<Vec<Key>, Error> {
+    let value: Option<Value<'js>> = object
+        .get("keep_open")
+        .catch(ctx)
+        .map_err(|e| say(describe(e)))?;
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| say(format!("`menus.{name}.keep_open` is not a list of keys")))?;
+    let mut keys = Vec::new();
+    for nth in 0..array.len() {
+        let value = array.get::<Value>(nth).map_err(|e| say(format!("{e}")))?;
+        let word: String = value
+            .get()
+            .map_err(|_| say(format!("`menus.{name}.keep_open[{nth}]` is not a word")))?;
+        let key = match word.trim() {
+            "enter" => Key::Enter,
+            "ctrl" => Key::ControlEnter,
+            "shift" => Key::ShiftEnter,
+            "alt" => Key::AltEnter,
+            "tab" => Key::Tab,
+            _ => {
+                return Err(say(format!(
+                    "`menus.{name}.keep_open[{nth}]` is not a key (enter, ctrl, shift, alt, tab)"
+                )));
+            }
+        };
+        keys.push(key);
+    }
+    Ok(keys)
 }
 
 /// What the `rows` of the menu `name` is: rows written in the file, or
@@ -1254,7 +1297,7 @@ mod tests {
             (
                 "export default { menus: { w: { list: 'l', run: 'x', tip: 1 } } }",
                 "`menus.w.tip` is not a setting (prompt, preview, rows, list, run, \
-                     ctrl_run, shift_run, alt_run, tab_run)",
+                     ctrl_run, shift_run, alt_run, tab_run, keep_open)",
             ),
             (
                 "export default { menus: { w: { rows: [{ label: 'a' }] } } }",
@@ -1434,6 +1477,42 @@ mod tests {
             message.contains(
                 "`menus.m.ctrl_run` is the line a listed row runs: `rows` carry their own"
             ),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_menu_names_the_keys_that_keep_the_box_open() {
+        let config = parse(
+            "export default { menus: { m: { list: \"ls\", run: \"echo {label}\", keep_open: [\"tab\", \"enter\"] } } }",
+        )
+        .unwrap();
+        assert_eq!(config.menus[0].keep_open, vec![Key::Tab, Key::Enter]);
+        // Without it, every key closes the box as it runs.
+        let config =
+            parse("export default { menus: { m: { list: \"ls\", run: \"echo {label}\" } } }")
+                .unwrap();
+        assert!(config.menus[0].keep_open.is_empty());
+    }
+
+    #[test]
+    fn a_keep_open_of_no_keys_is_refused() {
+        let message = parse(
+            "export default { menus: { m: { list: \"ls\", run: \"echo {label}\", keep_open: [\"nope\"] } } }",
+        )
+        .unwrap_err()
+        .message;
+        assert!(
+            message.contains("`menus.m.keep_open[0]` is not a key (enter, ctrl, shift, alt, tab)"),
+            "{message}"
+        );
+        let message = parse(
+            "export default { menus: { m: { list: \"ls\", run: \"echo {label}\", keep_open: \"tab\" } } }",
+        )
+        .unwrap_err()
+        .message;
+        assert!(
+            message.contains("`menus.m.keep_open` is not a list of keys"),
             "{message}"
         );
     }

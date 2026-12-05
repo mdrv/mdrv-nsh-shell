@@ -72,6 +72,9 @@ pub(crate) struct Row {
     pub(crate) preview: Option<Preview>,
     /// What the row does for the keys beyond Enter, or none.
     pub(crate) alternates: Vec<(Key, Deed)>,
+    /// The keys whose deeds leave the box open after they run, or
+    /// none.
+    pub(crate) keeps: Vec<Key>,
 }
 
 impl Row {
@@ -98,6 +101,7 @@ impl Row {
             deed,
             preview: None,
             alternates: Vec::new(),
+            keeps: Vec::new(),
         }
     }
 
@@ -117,6 +121,17 @@ impl Row {
     pub(crate) fn on(mut self, key: Key, deed: Deed) -> Self {
         self.alternates.push((key, deed));
         self
+    }
+
+    /// The keys whose deeds leave the box open after they run.
+    pub(crate) fn kept(mut self, keys: &[Key]) -> Self {
+        self.keeps = keys.to_vec();
+        self
+    }
+
+    /// Whether the key's deed leaves the box open after it runs.
+    pub(crate) fn keeps(&self, key: Key) -> bool {
+        self.keeps.contains(&key)
     }
 
     /// The deed the key asks of the row: its own for `Enter`, else the

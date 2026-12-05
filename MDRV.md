@@ -137,7 +137,9 @@ third field, when there, is the picture the preview window shows — a
 thumbnail, when the payload is too big to load whole. Beyond Enter a
 listed row takes `ctrl_run`, `shift_run`, `alt_run` and `tab_run`, a
 written row its own `ctrl`, `shift`, `alt` and `tab` — a key without
-a line does nothing, and the box stays. While the keys
+a line does nothing, and the box stays. A key the menu's `keep_open`
+names — `enter`, `ctrl`, `shift`, `alt`, `tab` — runs its line and
+leaves the box open, the closing moment re-armed. While the keys
 hold a row that shows something — a menu's picture, an entry's or a
 window's theme icon — it draws in a window of its own right above the
 box, the box's size (below it on a top corner); `preview: false` puts
