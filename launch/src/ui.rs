@@ -122,18 +122,24 @@ fn preview_of(config: &Config, preview: Option<Preview>) -> AnyElement {
             let Some(path) = path else {
                 return view().into_element();
             };
-            view()
-                .w_full()
-                .h_full()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .child(
-                    image(ImageSrc::from(path.to_string_lossy().into_owned()))
-                        .w(px(96.0))
-                        .h(px(96.0)),
-                )
-                .into_element()
+            // The icon packs against the corner the box faces — right
+            // beside it, not adrift in the middle of the window.
+            let held = view().w_full().h_full().flex_row().child(
+                image(ImageSrc::from(path.to_string_lossy().into_owned()))
+                    .w(px(96.0))
+                    .h(px(96.0)),
+            );
+            let held = if config.corner.is_bottom() {
+                held.items_end()
+            } else {
+                held.items_start()
+            };
+            let held = if config.corner.is_right() {
+                held.justify_end()
+            } else {
+                held.justify_start()
+            };
+            held.into_element()
         }
     }
 }

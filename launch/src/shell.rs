@@ -115,10 +115,17 @@ pub fn Launch() -> impl IntoElement {
         }
         let shown = rows.get();
         let held = shown.len().min(state.config.get().max_rows);
-        let preview = held
-            .checked_sub(1)
-            .map(|last| shown[state.selected.get().min(last)].preview.clone());
-        state.held.set(preview.flatten());
+        let preview = held.checked_sub(1).and_then(|last| {
+            let preview = shown[state.selected.get().min(last)].preview.clone();
+            // An svg theme icon would draw nothing: no icon, no window.
+            match preview {
+                Some(Preview::Icon(name)) => nsh_tray::model::theme_icon(name.trim(), None, 96)
+                    .filter(|path| path.extension().is_none_or(|extension| extension != "svg"))
+                    .map(|_| Preview::Icon(name)),
+                other => other,
+            }
+        });
+        state.held.set(preview);
     });
 
     // While open, the keys the field does not take: the list's Down and
