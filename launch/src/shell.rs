@@ -6,7 +6,7 @@ use std::{rc::Rc, sync::Arc, time::Duration};
 
 use nsh_core::{
     desktop::{QuitMode, set_quit_mode},
-    element::{desktop as desktop_el, effect},
+    element::{ElementRef, desktop as desktop_el, effect, element_ref},
     keymap::When,
     prelude::*,
 };
@@ -35,6 +35,10 @@ pub(crate) struct State {
     pub(crate) open: Signal<bool>,
     pub(crate) query: Signal<String>,
     pub(crate) selected: Signal<usize>,
+    /// The line being typed at, to focus again whenever the box opens or
+    /// the source changes: a submit's turn takes the entry's focus with
+    /// it, and the words a hand types then land nowhere.
+    pub(crate) field: ElementRef,
 }
 
 /// The launcher, as the app's root: one window per display's first (the
@@ -70,6 +74,7 @@ pub fn Launch() -> impl IntoElement {
         open: signal(false),
         query: signal(String::new()),
         selected: signal(0),
+        field: element_ref(),
     };
 
     // What the box lists: the active source's rows matching what is
@@ -302,6 +307,7 @@ fn enter(state: &State, name: &str) {
     state
         .selected
         .set(source.opening_hold().min(shown.saturating_sub(1)));
+    state.field.focus();
 }
 
 /// Does what the row the keys hold says — a source of the switcher

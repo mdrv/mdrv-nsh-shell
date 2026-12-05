@@ -138,6 +138,13 @@ detail beside them keeps its room; and the window's content is mounted
 once, so anything that must follow a signal — the prompt, the seen
 words, the list — reads it inside a `dynamic` of its own.
 
+A task of the engine's spawned under a listener whose box closes in
+the same turn is taken before its first poll — the window kept its
+place — so the focus's dispatch goes on a thread of its own
+(`focus_window_detached`); and a submit's turn takes the entry's
+keyboard focus with it, so `enter` — every open, every change of
+source — points the field again.
+
 The corner rules: a low corner packs the whole stack — list, then the
 typed line — against the window's bottom edge and the keys' first hold
 sits on that window's last row; `selected` indexes the rows that show

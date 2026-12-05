@@ -117,6 +117,7 @@ fn box_of(config: &Config, state: State, rows: Memo<Vec<Row>>) -> AnyElement {
     };
 
     let field = input()
+        .element_ref(&state.field)
         .value(state.query)
         .on_change(move |word: &str| {
             state.query.set(word.to_owned());
