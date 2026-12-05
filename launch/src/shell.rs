@@ -14,7 +14,7 @@ use nsh_core::{
 use crate::{
     config, ipc,
     ipc::{Command, Item, Word},
-    source::{Deed, Row, Sources, switcher},
+    source::{Deed, Preview, Row, Sources, switcher},
     ui,
 };
 
@@ -35,6 +35,9 @@ pub(crate) struct State {
     pub(crate) open: Signal<bool>,
     pub(crate) query: Signal<String>,
     pub(crate) selected: Signal<usize>,
+    /// What the row the keys hold shows in the preview window across
+    /// the corner, or none — then the window stays closed.
+    pub(crate) held: Signal<Option<Preview>>,
     /// The line being typed at, to focus again whenever the box opens or
     /// the source changes: a submit's turn takes the entry's focus with
     /// it, and the words a hand types then land nowhere.
@@ -74,6 +77,7 @@ pub fn Launch() -> impl IntoElement {
         open: signal(false),
         query: signal(String::new()),
         selected: signal(0),
+        held: signal(None),
         field: element_ref(),
     };
 
@@ -100,6 +104,21 @@ pub fn Launch() -> impl IntoElement {
             return;
         }
         enter(&state, &state.active.get_untracked());
+    });
+
+    // The row the keys hold shows itself across the corner while it has
+    // something to show and the box is open.
+    effect(move || {
+        if !state.open.get() {
+            state.held.set(None);
+            return;
+        }
+        let shown = rows.get();
+        let held = shown.len().min(state.config.get().max_rows);
+        let preview = held
+            .checked_sub(1)
+            .map(|last| shown[state.selected.get().min(last)].preview.clone());
+        state.held.set(preview.flatten());
     });
 
     // While open, the keys the field does not take: the list's Down and
@@ -233,9 +252,13 @@ pub fn Launch() -> impl IntoElement {
     let windows = dynamic(move || {
         displays
             .first()
-            .map(|display| ui::window(display, state, rows))
-            .into_iter()
-            .collect::<Vec<_>>()
+            .map(|display| {
+                vec![
+                    ui::window(display, state, rows),
+                    ui::preview_window(display, state),
+                ]
+            })
+            .unwrap_or_default()
     });
 
     view()

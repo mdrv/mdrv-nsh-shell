@@ -27,6 +27,9 @@
 //!   clearance: 36,             // the bar strip's height, kept clear
 //!   corner: "bottom_right",    // bottom_left | top_right | top_left too
 //!   max_rows: 6,               // rows of results shown at once
+//!   preview: true,             // the held row's preview, in a window
+//!                              // of its own across the corner
+//!   preview_max_width: 420,    // points, the preview window's width
 //!   close_after: 5,            // s of no typing before it closes; 0 never
 //!   caret: 4,                  // pt between the typing caret and the words
 //!                              // it follows; `false` hides the caret
@@ -37,6 +40,7 @@
 //!     wallpaper: {             // wallpaper`, or "/" in the box then its name
 //!       prompt: "wall:",
 //!       list: "ls-walls",      // a command: `label<TAB>payload` a line
+//!       preview: true,         // its payload shows as a picture
 //!       run: "hypr-wp {payload}", // {label} and {payload}: one quoted word each
 //!     },
 //!     power: {                 // rows written here; `run` is a shell line
@@ -64,6 +68,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -71,7 +76,6 @@ use nsh_core::{Color, element::rgba};
 use rquickjs::{CatchResultExt, CaughtError, Context, Module, Runtime, Value};
 
 use crate::menus::{Menu, MenuRows, Written};
-use std::sync::Arc;
 
 /// Which corner of the screen the box tucks into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -228,6 +232,16 @@ pub(crate) struct Config {
     /// How long the launcher waits, without a key, before it closes;
     /// 0 stays open until told.
     pub(crate) close_after: f32,
+    /// Whether the row the keys hold shows itself in a window of its
+    /// own across the corner — a menu row's picture, an entry's or a
+    /// window's icon. `false` puts that window away for every source.
+    pub(crate) preview: bool,
+    /// The preview window's width, points: what it shows fits this, at
+    /// the box's height.
+    pub(crate) preview_max_width: f32,
+    /// The directories a menu row's picture may be read from. Read when
+    /// the launcher starts (the read grant is taken then), like `watch`.
+    pub(crate) preview_roots: Vec<String>,
     /// The typing caret: how many points it stands past the words it
     /// follows; `None` (the file's `caret: false`) hides it.
     pub(crate) caret: Option<f32>,
@@ -296,6 +310,9 @@ impl Default for Config {
             corner: Corner::BottomRight,
             max_rows: 6,
             close_after: 5.0,
+            preview: true,
+            preview_max_width: 420.0,
+            preview_roots: Vec::new(),
             caret: Some(4.0),
             watch: true,
             terminal: "kitty".to_owned(),
@@ -507,6 +524,29 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     let watch: Option<bool> = root.get("watch").catch(ctx).map_err(failed)?;
                     config.watch = watch.ok_or_else(|| say("`watch` is missing".to_owned()))?;
                 }
+                "preview" => {
+                    let preview: Option<bool> = root.get("preview").catch(ctx).map_err(failed)?;
+                    config.preview =
+                        preview.ok_or_else(|| say("`preview` is missing".to_owned()))?;
+                }
+                "preview_max_width" => {
+                    config.preview_max_width = number(ctx, root, "preview_max_width")?
+                }
+                "preview_roots" => {
+                    let value: Value = root.get("preview_roots").catch(ctx).map_err(failed)?;
+                    let array = value.as_array().ok_or_else(|| {
+                        say("`preview_roots` is not a list of directories".to_owned())
+                    })?;
+                    let mut roots = Vec::new();
+                    for (nth, value) in array.iter::<Value>().enumerate() {
+                        let value = value.catch(ctx).map_err(failed)?;
+                        let path: Option<String> = value.get().ok();
+                        roots.push(path.filter(|path| !path.trim().is_empty()).ok_or_else(
+                            || say(format!("`preview_roots[{nth}]` is not a directory")),
+                        )?);
+                    }
+                    config.preview_roots = roots;
+                }
                 "windows" => {
                     let value: Value = root.get("windows").catch(ctx).map_err(failed)?;
                     let value = value
@@ -580,7 +620,8 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     return Err(say(format!(
                         "`{other}` is not a setting (prompt, font, font_size, line_height, \
                          width, gap, clearance, corner, max_rows, close_after, caret, \
-                         watch, terminal, windows, menus, colors, shadow)"
+                         watch, preview, preview_max_width, preview_roots, terminal, \
+                         windows, menus, colors, shadow)"
                     )));
                 }
             }
@@ -791,6 +832,7 @@ fn menu<'js>(
         rows: MenuRows::Written(Vec::new()),
         list: None,
         run: None,
+        preview: false,
     };
     for setting in object.keys::<String>() {
         let setting = setting.catch(ctx).map_err(|e| say(describe(e)))?;
@@ -803,6 +845,14 @@ fn menu<'js>(
                     &format!("menus.{name}.prompt"),
                     say,
                 )?)
+            }
+            "preview" => {
+                let preview: Option<bool> = object
+                    .get("preview")
+                    .catch(ctx)
+                    .map_err(|e| say(describe(e)))?;
+                menu.preview =
+                    preview.ok_or_else(|| say(format!("`menus.{name}.preview` is missing")))?;
             }
             "rows" => menu.rows = menu_rows(ctx, object, name, say)?,
             "list" => {
@@ -825,7 +875,8 @@ fn menu<'js>(
             }
             other => {
                 return Err(say(format!(
-                    "`menus.{name}.{other}` is not a setting (prompt, rows, list, run)"
+                    "`menus.{name}.{other}` is not a setting (prompt, preview, rows, \
+                     list, run)"
                 )));
             }
         }
@@ -1142,7 +1193,7 @@ mod tests {
             ),
             (
                 "export default { menus: { w: { list: 'l', run: 'x', tip: 1 } } }",
-                "`menus.w.tip` is not a setting (prompt, rows, list, run)",
+                "`menus.w.tip` is not a setting (prompt, preview, rows, list, run)",
             ),
             (
                 "export default { menus: { w: { rows: [{ label: 'a' }] } } }",
@@ -1231,5 +1282,40 @@ mod tests {
         // The menu the function belongs to is gone from the settings.
         let e = why("export default {}");
         assert!(e.contains("`menus` is not an object of menus"), "{e}");
+    }
+
+    #[test]
+    fn the_preview_is_on_by_default_and_a_menu_asks_for_it() {
+        let config = Config::default();
+        assert!(config.preview);
+        assert_eq!(config.preview_max_width, 420.0);
+        assert!(config.preview_roots.is_empty());
+        let config = parse(
+            "export default { preview: false, preview_max_width: 300, \
+             preview_roots: [\"/home/u/pictures\"], menus: { wall: { \
+             rows: [{ label: \"L\", run: \"r\" }], preview: true } } }",
+        )
+        .unwrap();
+        assert!(!config.preview);
+        assert_eq!(config.preview_max_width, 300.0);
+        assert_eq!(config.preview_roots, ["/home/u/pictures".to_owned()]);
+        assert!(config.menus[0].preview);
+    }
+
+    #[test]
+    fn the_preview_roots_are_directories() {
+        let e = parse("export default { preview_roots: \"no\" }").unwrap_err();
+        assert!(
+            e.message
+                .contains("`preview_roots` is not a list of directories"),
+            "{}",
+            e.message
+        );
+        let e = parse("export default { preview_roots: [\"\"] }").unwrap_err();
+        assert!(
+            e.message.contains("`preview_roots[0]` is not a directory"),
+            "{}",
+            e.message
+        );
     }
 }

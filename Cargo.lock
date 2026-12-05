@@ -3001,6 +3001,7 @@ dependencies = [
  "nsh-hyprland",
  "nsh-platform-linux",
  "nsh-testing",
+ "nsh-tray",
  "quickjs-jit",
  "serde_json",
  "tempfile",

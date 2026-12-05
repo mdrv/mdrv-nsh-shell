@@ -14,6 +14,7 @@ nsh-core = { workspace = true }
 nsh-bundler = { workspace = true }
 rquickjs = { workspace = true }
 nsh-hyprland = { path = "../crates/nsh-hyprland" }
+nsh-tray = { path = "../crates/nsh-tray" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { workspace = true }

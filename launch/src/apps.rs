@@ -16,7 +16,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     config::Config,
-    source::{Deed, Row, Source, matching},
+    source::{Deed, Preview, Row, Source, matching},
 };
 
 /// One application the launcher can run.
@@ -28,6 +28,8 @@ pub(crate) struct Entry {
     pub(crate) exec: String,
     /// Whether the entry asks for a terminal (`Terminal=true`).
     pub(crate) terminal: bool,
+    /// The theme icon's name the entry names (`Icon=`), or none.
+    pub(crate) icon: String,
 }
 
 /// Reads every application of the standard data directories, one `Entry`
@@ -90,6 +92,7 @@ pub(crate) fn read(path: &Path) -> Option<Entry> {
     let source = std::fs::read_to_string(path).ok()?;
     let mut name = None;
     let mut exec = None;
+    let mut icon = None;
     let mut terminal = false;
     let mut in_header = true;
     for line in source.lines() {
@@ -108,6 +111,7 @@ pub(crate) fn read(path: &Path) -> Option<Entry> {
         let value = value.trim();
         match key.trim() {
             "Name" => name = Some(value.to_owned()),
+            "Icon" => icon = Some(value.to_owned()),
             "Exec" => exec = Some(value.to_owned()),
             "Terminal" => terminal = value.eq_ignore_ascii_case("true"),
             "NoDisplay" | "Hidden" if value.eq_ignore_ascii_case("true") => return None,
@@ -125,6 +129,7 @@ pub(crate) fn read(path: &Path) -> Option<Entry> {
         name,
         exec,
         terminal,
+        icon: icon.unwrap_or_default(),
     })
 }
 
@@ -227,8 +232,13 @@ impl Source for Apps {
             self.all
                 .get()
                 .iter()
-                .cloned()
-                .map(|entry| Row::plain(entry.name.clone(), Deed::App(entry)))
+                .map(|entry| {
+                    let row = Row::plain(entry.name.clone(), Deed::App(entry.clone()));
+                    if entry.icon.is_empty() {
+                        return row;
+                    }
+                    row.with_preview(Preview::Icon(entry.icon.clone()))
+                })
                 .collect(),
         )
     }
@@ -257,8 +267,17 @@ mod tests {
                 name: "Night Owl".to_owned(),
                 exec: "owl %U".to_owned(),
                 terminal: false,
+                icon: String::new(),
             })
         );
+
+        let path = dir.path().join("painted.desktop");
+        std::fs::write(
+            &path,
+            "[Desktop Entry]\nType=Application\nName=Painted\nExec=paint\nIcon=painted\n",
+        )
+        .unwrap();
+        assert_eq!(read(&path).unwrap().icon, "painted");
     }
 
     #[test]

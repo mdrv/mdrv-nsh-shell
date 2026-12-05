@@ -9,7 +9,7 @@ use nsh_hyprland::{Client, Hyprland};
 
 use crate::{
     config::Config,
-    source::{Deed, Row, Source, matching},
+    source::{Deed, Preview, Row, Source, matching},
 };
 
 /// The compositor's windows.
@@ -122,6 +122,7 @@ fn row(window: &Client) -> Row {
         &window.initial_class,
         Deed::Focus(window.address.clone()),
     )
+    .with_preview(Preview::Icon(class.clone()))
 }
 
 #[cfg(test)]

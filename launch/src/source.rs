@@ -31,6 +31,18 @@ pub(crate) enum Deed {
     None,
 }
 
+/// What a row shows in the preview window, across the box, while the
+/// keys hold it: a picture's file, or a theme icon by name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Preview {
+    /// The picture at this path — a menu row's payload, read only from
+    /// the directories `preview_roots` grants.
+    Image(String),
+    /// A theme icon by its name: an entry's `Icon`, a window's class.
+    /// An `svg` icon does not raster, and shows nothing.
+    Icon(String),
+}
+
 /// One row of a source's list.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Row {
@@ -44,6 +56,9 @@ pub(crate) struct Row {
     pub(crate) search: String,
     /// What picking the row does.
     pub(crate) deed: Deed,
+    /// What the preview window shows while the keys hold the row, or
+    /// none.
+    pub(crate) preview: Option<Preview>,
 }
 
 impl Row {
@@ -68,12 +83,19 @@ impl Row {
             detail,
             search,
             deed,
+            preview: None,
         }
     }
 
     /// A row of `label` alone, doing `deed` when picked.
     pub(crate) fn plain(label: impl Into<String>, deed: Deed) -> Self {
         Self::new(label, None, "", deed)
+    }
+
+    /// What the preview window shows while the keys hold the row.
+    pub(crate) fn with_preview(mut self, preview: Preview) -> Self {
+        self.preview = Some(preview);
+        self
     }
 }
 

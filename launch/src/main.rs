@@ -3,9 +3,9 @@
 //! compositor's bind), optionally naming a source (`mdrv-launch toggle
 //! windows`).
 
-use clap::{Parser, Subcommand};
 use std::process::Termination;
 
+use clap::{Parser, Subcommand};
 use mdrv_launch::ipc;
 
 #[derive(Debug, Parser)]
@@ -89,6 +89,25 @@ fn run() {
                 if let Some(windows) = capabilities.windows.as_mut() {
                     windows.overlay = true;
                 }
+                // The preview reads what it shows: an entry's or a
+                // window's theme icon from the icon theme's directories
+                // (the lookup walks the XDG set, so the roots name the
+                // same directories), and a menu row's picture from the
+                // directories the settings name. Like `watch`, a change
+                // of them waits for the launcher to start again.
+                capabilities.fs.read = ["icons", "pixmaps"]
+                    .into_iter()
+                    .flat_map(|leaf| {
+                        let home = std::env::var("HOME").unwrap_or_default();
+                        [
+                            format!("/usr/share/{leaf}"),
+                            format!("/usr/local/share/{leaf}"),
+                            format!("{home}/.local/share/{leaf}"),
+                            format!("{home}/.{leaf}"),
+                        ]
+                    })
+                    .chain(mdrv_launch::preview_roots())
+                    .collect();
                 capabilities
             }),
         ),

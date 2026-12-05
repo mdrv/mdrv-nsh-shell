@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 use crate::{
     config,
     config::Config,
-    source::{Deed, Row, Source, matching},
+    source::{Deed, Preview, Row, Source, matching},
 };
 
 /// A menu of the settings.
@@ -33,6 +33,9 @@ pub(crate) struct Menu {
     /// The shell line a listed row runs, `{label}` and `{payload}`
     /// standing for the row's.
     pub(crate) run: Option<String>,
+    /// Whether the listed rows carry their payload as the picture the
+    /// preview window shows.
+    pub(crate) preview: bool,
 }
 
 /// Where a menu's rows come from.
@@ -124,7 +127,13 @@ impl Source for MenuSource {
             Listing::Making => vec![Row::plain("…", Deed::None)],
             Listing::Made(lines) => lines
                 .iter()
-                .filter_map(|line| listed_row(line, self.menu.run.as_deref().unwrap_or("")))
+                .filter_map(|line| {
+                    listed_row(
+                        line,
+                        self.menu.run.as_deref().unwrap_or(""),
+                        self.menu.preview,
+                    )
+                })
                 .collect(),
             Listing::Failed(why) => vec![Row::plain(why, Deed::None)],
         };
@@ -182,8 +191,9 @@ fn compute(menu: &Menu) -> Result<Vec<Written>, String> {
 
 /// One line of a list as a row: `label<TAB>payload` — the payload the
 /// whole line when there is no tab — run through `run`. A blank line is
-/// no row.
-fn listed_row(line: &str, run: &str) -> Option<Row> {
+/// no row. A menu that asks for previews carries the payload as the
+/// picture the preview window shows ([`Preview::Image`]).
+fn listed_row(line: &str, run: &str, preview: bool) -> Option<Row> {
     let (label, payload) = match line.split_once('\t') {
         Some((label, payload)) => (label.trim(), payload.trim()),
         None => (line.trim(), line.trim()),
@@ -194,7 +204,11 @@ fn listed_row(line: &str, run: &str) -> Option<Row> {
     // Either may be left out: the other stands for both.
     let label = if label.is_empty() { payload } else { label };
     let payload = if payload.is_empty() { label } else { payload };
-    Some(Row::plain(label, Deed::Shell(fill(run, label, payload))))
+    let row = Row::plain(label, Deed::Shell(fill(run, label, payload)));
+    Some(match preview {
+        true => row.with_preview(Preview::Image(payload.to_owned())),
+        false => row,
+    })
 }
 
 /// `run` with `{label}` and `{payload}` standing for the row's, each
@@ -291,22 +305,27 @@ mod tests {
 
     #[test]
     fn a_listed_line_is_a_label_and_a_payload() {
-        let row = listed_row("shore.jxl · mist\t/x/b/shore.jxl", "hypr-wp {payload}").unwrap();
+        let row = listed_row(
+            "shore.jxl · mist\t/x/b/shore.jxl",
+            "hypr-wp {payload}",
+            false,
+        )
+        .unwrap();
         assert_eq!(row.label, "shore.jxl · mist");
         assert_eq!(row.detail, None);
         assert_eq!(row.deed, Deed::Shell("hypr-wp '/x/b/shore.jxl'".to_owned()));
         // No tab: the whole line is the payload, quoted.
-        let row = listed_row("/x/b/unsplash cPcc.avif", "hypr-wp {payload}").unwrap();
+        let row = listed_row("/x/b/unsplash cPcc.avif", "hypr-wp {payload}", false).unwrap();
         assert_eq!(row.label, "/x/b/unsplash cPcc.avif");
         assert_eq!(
             row.deed,
             Deed::Shell("hypr-wp '/x/b/unsplash cPcc.avif'".to_owned())
         );
         // A tab and nothing past it: the label stands for both.
-        let row = listed_row("only a label\t", "echo {payload}").unwrap();
+        let row = listed_row("only a label\t", "echo {payload}", false).unwrap();
         assert_eq!(row.deed, Deed::Shell("echo 'only a label'".to_owned()));
         assert!(
-            listed_row("  \t  ", "echo").is_none(),
+            listed_row("  \t  ", "echo", false).is_none(),
             "a blank line is no row"
         );
     }

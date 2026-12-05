@@ -20,6 +20,11 @@
 //! sources themselves, and naming one switches to it; Backspace on an
 //! empty line comes back to the applications.
 //!
+//! While the keys hold a row that shows something — a menu row's
+//! picture, an entry's or a window's theme icon — it draws in a window
+//! of its own across the corner, at the box's height (`preview: false`
+//! puts that window away).
+//!
 //! `shell` owns the state, `config` the settings file
 //! (`~/.config/mdrv-launch/config.ts`), `ui` the look, and `ipc` the
 //! command socket (`mdrv-launch toggle`).
@@ -41,3 +46,16 @@ mod ui;
 mod windows;
 
 pub use shell::Launch;
+
+/// The directories the settings let the preview read pictures from
+/// (`preview_roots`), read once here: the launcher's read grant when it
+/// starts. A change of them waits for the launcher to start again.
+pub fn preview_roots() -> Vec<String> {
+    config::path()
+        .map(|path| {
+            config::read(&path)
+                .map(|found| found.preview_roots)
+                .unwrap_or_default()
+        })
+        .unwrap_or_default()
+}

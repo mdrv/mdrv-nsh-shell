@@ -1,24 +1,27 @@
 //! The launcher's window and the box inside it. One layer-shell window,
 //! tucked in a corner of the screen's first display: while it is open its
 //! keyboard is `exclusive` — every key is the launcher's — and closed it
-//! takes none at all.
+//! takes none at all. The row the keys hold may show itself in a second
+//! window of its own across the corner — a picture, an icon — that never
+//! takes the keyboard.
 
 use std::sync::Arc;
 
 use nsh_core::{
-    Color, Hsla, LineHeight, TextShadow,
+    Color, Hsla, LineHeight, ResizeMode, TextShadow,
     desktop::{
         Display, WindowAnchor, WindowAttributes, WindowExclusiveZone, WindowKind,
         WindowLayerKeyboard,
     },
-    element::{AdaptiveColor, AnyElement, desktop::window as window_el, input},
+    element::{AdaptiveColor, AnyElement, ImageSrc, desktop::window as window_el, image, input},
     prelude::*,
 };
+use nsh_tray::model::theme_icon;
 
 use crate::{
     config::{Config, Corner},
     shell::{self, State},
-    source::Row,
+    source::{Preview, Row},
 };
 
 /// The room a row of words keeps from the box's edge — the list's rows
@@ -53,6 +56,98 @@ pub(crate) fn window(display: &Display, state: State, rows: Memo<Vec<Row>>) -> A
         .open(move || state.open.get())
         .content(move || box_of(&state.config.get(), state, rows))
         .into_element()
+}
+
+/// The preview's window on `display`: across the corner from the box, on
+/// the same line, at the box's height and `preview_max_width` wide. It
+/// never takes the keyboard, and it is only there while the box is open
+/// and the row the keys hold has something to show.
+pub(crate) fn preview_window(display: &Display, state: State) -> AnyElement {
+    let id = format!("launch-preview-{:?}", display.id);
+    let config_now = state.config.get_untracked();
+    window_el()
+        .id(id)
+        .kind(WindowKind::Panel)
+        .display(display.id)
+        .default_size(size(
+            px(config_now.preview_max_width),
+            px(box_height(&config_now)),
+        ))
+        .attributes(move || preview_attributes(&state.config.get()))
+        .open(move || state.open.get() && state.config.get().preview && state.held.get().is_some())
+        .content(move || preview_of(&state.config.get(), state.held.get()))
+        .into_element()
+}
+
+/// The preview's layer-shell attributes: the corner mirrored across the
+/// vertical axis — the box's other side, on the same line — the box's
+/// margins, over docks, and never the keyboard.
+fn preview_attributes(config: &Config) -> WindowAttributes {
+    let mut attributes = WindowAttributes::default();
+    attributes.screen_anchor = Some(Some(mirrored(config.corner)));
+    attributes.screen_margin = Some(Some(size(
+        px(config.gap),
+        px(config.gap + config.clearance),
+    )));
+    attributes.exclusive_zone = Some(WindowExclusiveZone::Ignore);
+    attributes.layer_keyboard = Some(WindowLayerKeyboard::None);
+    attributes.transparent = Some(true);
+    attributes
+}
+
+/// The box's corner mirrored across the vertical axis: its other side.
+fn mirrored(corner: Corner) -> WindowAnchor {
+    match corner {
+        Corner::BottomRight => WindowAnchor::BottomLeft,
+        Corner::BottomLeft => WindowAnchor::BottomRight,
+        Corner::TopRight => WindowAnchor::TopLeft,
+        Corner::TopLeft => WindowAnchor::TopRight,
+    }
+}
+
+/// What the preview shows while the keys hold a row: its picture fitted
+/// to the box's height, hugging the edge that faces the box, or its
+/// theme icon at the row's size, centered. Nothing when the row has
+/// none — the window stays closed then ([`preview_window`]).
+fn preview_of(config: &Config, preview: Option<Preview>) -> AnyElement {
+    let Some(preview) = preview else {
+        return view().into_element();
+    };
+    match preview {
+        Preview::Image(path) => {
+            let image = image(path)
+                .object_fit(ResizeMode::Contain)
+                .w_full()
+                .h_full();
+            let image = if config.corner.is_right() {
+                image.object_right()
+            } else {
+                image.object_left()
+            };
+            image.into_element()
+        }
+        Preview::Icon(name) => {
+            // The image element rasters bitmaps, so an svg theme icon
+            // counts as none and the preview shows nothing.
+            let path = theme_icon(name.trim(), None, 96)
+                .filter(|path| path.extension().is_none_or(|extension| extension != "svg"));
+            let Some(path) = path else {
+                return view().into_element();
+            };
+            view()
+                .w_full()
+                .h_full()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .child(
+                    image(ImageSrc::from(path.to_string_lossy().into_owned()))
+                        .w(px(96.0))
+                        .h(px(96.0)),
+                )
+                .into_element()
+        }
+    }
 }
 
 /// The window's height from the settings: the padding top and bottom,

@@ -132,7 +132,13 @@ command — written in the file, or a function of them the box asks at
 every open, the settings computing but never reaching out; a `list`
 menu runs its command on every open (three seconds to answer), reads
 `label<TAB>payload` lines, and its `run` template's `{label}` and
-`{payload}` are quoted whole, one shell word each.
+`{payload}` are quoted whole, one shell word each. While the keys
+hold a row that shows something — a menu's picture, an entry's or a
+window's theme icon — it draws in a window of its own across the
+corner, at the box's height; `preview: false` puts it away, a menu
+asks with `preview: true`, and the pictures a menu shows are read only
+from the directories `preview_roots` names, a grant taken when the
+launcher starts.
 
 Two facts the next change should not relearn: closing the box quits
 Linux apps by default, so the root sets `QuitMode::Explicit` — the
