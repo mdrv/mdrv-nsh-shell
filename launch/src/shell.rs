@@ -131,12 +131,16 @@ pub fn Launch() -> impl IntoElement {
         // A low corner paints the list bottom-up — the best match sits
         // nearest the typed line, at the bottom — so Down walks toward
         // the typed line: to the next rank.
+        //
+        // `Always`: the field holds the focus, and an arrow is a key a
+        // text line "edits" with (`When::Auto` would never fire).
         let low = state.config.get().corner.is_bottom();
         let window = state.config.get_untracked().max_rows;
         let selected = state.selected;
         on_key_with(
             "down",
             KeyOptions {
+                when: When::Always,
                 repeat: true,
                 ..Default::default()
             },
@@ -145,6 +149,7 @@ pub fn Launch() -> impl IntoElement {
         on_key_with(
             "up",
             KeyOptions {
+                when: When::Always,
                 repeat: true,
                 ..Default::default()
             },
