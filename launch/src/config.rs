@@ -39,7 +39,9 @@
 //!   menus: {                   // one more source each: `mdrv-launch toggle
 //!     wallpaper: {             // wallpaper`, or "/" in the box then its name
 //!       prompt: "wall:",
-//!       list: "ls-walls",      // a command: `label<TAB>payload` a line
+//!       list: "ls-walls",      // a command: `label<TAB>payload<TAB>preview`
+//!                              // a line — the third field, a thumbnail,
+//!                              // is what the preview shows
 //!       preview: true,         // its payload shows as a picture
 //!       run: "hypr-wp {payload}", // {label} and {payload}: one quoted word each
 //!     },

@@ -189,24 +189,25 @@ fn compute(menu: &Menu) -> Result<Vec<Written>, String> {
     config::call_rows(&path, &menu.name).map_err(|e| e.message)
 }
 
-/// One line of a list as a row: `label<TAB>payload` — the payload the
-/// whole line when there is no tab — run through `run`. A blank line is
-/// no row. A menu that asks for previews carries the payload as the
-/// picture the preview window shows ([`Preview::Image`]).
+/// One line of a list as a row: `label<TAB>payload<TAB>preview` — the
+/// payload the whole line when there is no tab — run through `run`. A
+/// blank line is no row. A menu that asks for previews shows the third
+/// field, or the payload when there is no third ([`Preview::Image`]):
+/// a thumbnail, when the payload is a file too big to load whole at
+/// every hold.
 fn listed_row(line: &str, run: &str, preview: bool) -> Option<Row> {
-    let (label, payload) = match line.split_once('\t') {
-        Some((label, payload)) => (label.trim(), payload.trim()),
-        None => (line.trim(), line.trim()),
+    // An optional third field: the picture the preview window shows —
+    // a thumbnail, when the payload itself is a file too big to load
+    // at every hold. Without it the payload stands in.
+    let mut fields = line.split('\t').map(str::trim).filter(|f| !f.is_empty());
+    let (label, payload, shown) = match (fields.next(), fields.next(), fields.next()) {
+        (Some(label), Some(payload), shown) => (label, payload, shown),
+        (Some(word), None, None) => (word, word, None),
+        _ => return None,
     };
-    if label.is_empty() && payload.is_empty() {
-        return None;
-    }
-    // Either may be left out: the other stands for both.
-    let label = if label.is_empty() { payload } else { label };
-    let payload = if payload.is_empty() { label } else { payload };
     let row = Row::plain(label, Deed::Shell(fill(run, label, payload)));
     Some(match preview {
-        true => row.with_preview(Preview::Image(payload.to_owned())),
+        true => row.with_preview(Preview::Image(shown.unwrap_or(payload).to_owned())),
         false => row,
     })
 }
@@ -322,6 +323,27 @@ mod tests {
             Deed::Shell("hypr-wp '/x/b/unsplash cPcc.avif'".to_owned())
         );
         // A tab and nothing past it: the label stands for both.
+        // A third field: the preview shows it, the run still takes the
+        // payload.
+        let row = listed_row(
+            "shore\t/x/w/shore.jxl\t/x/t/shore.png",
+            "hypr-wp {payload}",
+            true,
+        )
+        .unwrap();
+        assert_eq!(row.deed, Deed::Shell("hypr-wp '/x/w/shore.jxl'".to_owned()));
+        assert_eq!(
+            row.preview,
+            Some(Preview::Image("/x/t/shore.png".to_owned()))
+        );
+        // A menu without previews carries none, third field or not.
+        let row = listed_row(
+            "shore\t/x/w/shore.jxl\t/x/t/shore.png",
+            "hypr-wp {payload}",
+            false,
+        )
+        .unwrap();
+        assert_eq!(row.preview, None);
         let row = listed_row("only a label\t", "echo {payload}", false).unwrap();
         assert_eq!(row.deed, Deed::Shell("echo 'only a label'".to_owned()));
         assert!(

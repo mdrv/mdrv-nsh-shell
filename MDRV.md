@@ -131,8 +131,10 @@ clients by their focus history, the held row starting on the second
 command — written in the file, or a function of them the box asks at
 every open, the settings computing but never reaching out; a `list`
 menu runs its command on every open (three seconds to answer), reads
-`label<TAB>payload` lines, and its `run` template's `{label}` and
-`{payload}` are quoted whole, one shell word each. While the keys
+`label<TAB>payload<TAB>preview` lines, and its `run` template's
+`{label}` and `{payload}` are quoted whole, one shell word each; the
+third field, when there, is the picture the preview window shows — a
+thumbnail, when the payload is too big to load whole. While the keys
 hold a row that shows something — a menu's picture, an entry's or a
 window's theme icon — it draws in a window of its own across the
 corner, at the box's height; `preview: false` puts it away, a menu
