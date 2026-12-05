@@ -45,6 +45,12 @@
 //!         { label: "Exit", run: "hyprctl dispatch exit" },
 //!       ],
 //!     },
+//!     mode: {                  // rows a function computes at each open:
+//!       rows: () =>            // the settings may compute, not reach out
+//!         new Date().getHours() < 12
+//!           ? [{ label: "Morning", run: "wp morning" }]
+//!           : [{ label: "Day", run: "wp day" }],
+//!     },
 //!   },
 //!   colors: {
 //!     text: "#ffffff",
@@ -64,7 +70,7 @@ use std::{
 use nsh_core::{Color, element::rgba};
 use rquickjs::{CatchResultExt, CaughtError, Context, Module, Runtime, Value};
 
-use crate::menus::{Menu, Written};
+use crate::menus::{Menu, MenuRows, Written};
 use std::sync::Arc;
 
 /// Which corner of the screen the box tucks into.
@@ -415,6 +421,12 @@ fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
 /// The settings of `source`, a TypeScript module naming itself as
 /// `path`'s file does.
 fn parse(path: &Path, source: &str) -> Result<Config, Error> {
+    run(path, &compile(path, source)?)
+}
+
+/// The module the file's source compiles to: nsh's compiler takes the
+/// types out.
+fn compile(path: &Path, source: &str) -> Result<String, Error> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -425,49 +437,27 @@ fn parse(path: &Path, source: &str) -> Result<Config, Error> {
             )
         })
         .unwrap_or("config.ts");
-    let module = nsh_bundler::compile_module(name, source, &[]).map_err(|e| Error {
+    nsh_bundler::compile_module(name, source, &[]).map_err(|e| Error {
         message: format!("{}: {e}", path.display()),
-    })?;
-    run(path, &module)
+    })
 }
 
 /// Reads `export default` out of the compiled `module`.
 fn run(path: &Path, module: &str) -> Result<Config, Error> {
-    let say = |message: String| Error {
-        message: format!("{}: {message}", path.display()),
-    };
-    let runtime = Runtime::new().map_err(|e| say(format!("QuickJS: {e}")))?;
-    let context = Context::full(&runtime).map_err(|e| say(format!("QuickJS: {e}")))?;
-    context.with(|ctx| {
+    with_export(path, module, |ctx, root| {
+        let say = |message: String| Error {
+            message: format!("{}: {message}", path.display()),
+        };
         let failed = |e: CaughtError<'_>| say(describe(e));
-        let (evaluated, promise) = Module::declare(ctx.clone(), "config.js", module)
-            .catch(&ctx)
-            .map_err(failed)?
-            .eval()
-            .catch(&ctx)
-            .map_err(failed)?;
-        // A module's own top-level code runs on the job queue: drain it so
-        // the module has really run; a throw in it reaches us here as the
-        // promise's rejection, and `catch` turns that into our error.
-        while ctx.execute_pending_job() {}
-        if let Some(result) = promise.result::<Value>() {
-            result.catch(&ctx).map_err(failed)?;
-        }
-        let namespace = evaluated.namespace().catch(&ctx).map_err(failed)?;
-        let root: Value = namespace.get("default").catch(&ctx).map_err(failed)?;
-        let root = root
-            .as_object()
-            .ok_or_else(|| say("`export default` is not an object".to_owned()))?;
-
         let mut config = Config::default();
         for key in root.keys::<String>() {
-            let key = key.catch(&ctx).map_err(failed)?;
+            let key = key.catch(ctx).map_err(failed)?;
             match key.as_str() {
-                "prompt" => config.prompt = word(&ctx, root, "prompt")?,
-                "font" => config.font = word(&ctx, root, "font")?,
-                "terminal" => config.terminal = word(&ctx, root, "terminal")?,
+                "prompt" => config.prompt = word(ctx, root, "prompt")?,
+                "font" => config.font = word(ctx, root, "font")?,
+                "terminal" => config.terminal = word(ctx, root, "terminal")?,
                 "corner" => {
-                    let value = word(&ctx, root, "corner")?;
+                    let value = word(ctx, root, "corner")?;
                     config.corner = Corner::parse(&value).ok_or_else(|| {
                         say(format!(
                             "`corner` is {value:?}: bottom_right, bottom_left, \
@@ -475,17 +465,17 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                         ))
                     })?;
                 }
-                "font_size" => config.font_size = number(&ctx, root, "font_size")?,
-                "line_height" => config.line_height = number(&ctx, root, "line_height")?,
-                "width" => config.width = number(&ctx, root, "width")?,
-                "gap" => config.gap = number(&ctx, root, "gap")?,
-                "clearance" => config.clearance = number(&ctx, root, "clearance")?,
-                "close_after" => config.close_after = number(&ctx, root, "close_after")?,
+                "font_size" => config.font_size = number(ctx, root, "font_size")?,
+                "line_height" => config.line_height = number(ctx, root, "line_height")?,
+                "width" => config.width = number(ctx, root, "width")?,
+                "gap" => config.gap = number(ctx, root, "gap")?,
+                "clearance" => config.clearance = number(ctx, root, "clearance")?,
+                "close_after" => config.close_after = number(ctx, root, "close_after")?,
                 "caret" => {
-                    let value: Value = root.get("caret").catch(&ctx).map_err(failed)?;
+                    let value: Value = root.get("caret").catch(ctx).map_err(failed)?;
                     config.caret = match value.type_of() {
                         rquickjs::Type::Bool => {
-                            let on: bool = root.get("caret").catch(&ctx).map_err(failed)?;
+                            let on: bool = root.get("caret").catch(ctx).map_err(failed)?;
                             if on {
                                 return Err(say(
                                     "`caret` is true: a number of points, or false".to_owned()
@@ -494,7 +484,7 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                             None
                         }
                         rquickjs::Type::Int | rquickjs::Type::Float => {
-                            let gap = number(&ctx, root, "caret")?;
+                            let gap = number(ctx, root, "caret")?;
                             if gap < 0.0 {
                                 return Err(say(format!("`caret` is {gap}: not below 0")));
                             }
@@ -508,26 +498,26 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     };
                 }
                 "max_rows" => {
-                    let value: Option<f64> = root.get("max_rows").catch(&ctx).map_err(failed)?;
+                    let value: Option<f64> = root.get("max_rows").catch(ctx).map_err(failed)?;
                     let rows = value.ok_or_else(|| say("`max_rows` is missing".to_owned()))?;
                     config.max_rows = usize::try_from(rows.round() as i64)
                         .map_err(|_| say(format!("`max_rows` is {rows}: not a count of rows")))?;
                 }
                 "watch" => {
-                    let watch: Option<bool> = root.get("watch").catch(&ctx).map_err(failed)?;
+                    let watch: Option<bool> = root.get("watch").catch(ctx).map_err(failed)?;
                     config.watch = watch.ok_or_else(|| say("`watch` is missing".to_owned()))?;
                 }
                 "windows" => {
-                    let value: Value = root.get("windows").catch(&ctx).map_err(failed)?;
+                    let value: Value = root.get("windows").catch(ctx).map_err(failed)?;
                     let value = value
                         .as_object()
                         .ok_or_else(|| say("`windows` is not an object".to_owned()))?;
                     for key in value.keys::<String>() {
-                        let key = key.catch(&ctx).map_err(failed)?;
+                        let key = key.catch(ctx).map_err(failed)?;
                         match key.as_str() {
                             "prompt" => {
                                 config.windows.prompt =
-                                    a_word(&ctx, value, "prompt", "windows.prompt", &say)?
+                                    a_word(ctx, value, "prompt", "windows.prompt", &say)?
                             }
                             other => {
                                 return Err(say(format!(
@@ -537,19 +527,19 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                         }
                     }
                 }
-                "menus" => config.menus = menus(&ctx, root, &say)?,
+                "menus" => config.menus = menus(ctx, root, &say)?,
                 "colors" => {
-                    let value: Value = root.get("colors").catch(&ctx).map_err(failed)?;
+                    let value: Value = root.get("colors").catch(ctx).map_err(failed)?;
                     let value = value
                         .as_object()
                         .ok_or_else(|| say("`colors` is not an object".to_owned()))?;
                     for key in value.keys::<String>() {
-                        let key = key.catch(&ctx).map_err(failed)?;
+                        let key = key.catch(ctx).map_err(failed)?;
                         match key.as_str() {
-                            "text" => config.text = swatch(&ctx, value, "text")?,
-                            "muted" => config.muted = swatch(&ctx, value, "muted")?,
-                            "accent" => config.accent = swatch(&ctx, value, "accent")?,
-                            "shadow" => config.shadow_color = swatch(&ctx, value, "shadow")?,
+                            "text" => config.text = swatch(ctx, value, "text")?,
+                            "muted" => config.muted = swatch(ctx, value, "muted")?,
+                            "accent" => config.accent = swatch(ctx, value, "accent")?,
+                            "shadow" => config.shadow_color = swatch(ctx, value, "shadow")?,
                             _ => {
                                 return Err(say(format!(
                                     "`colors.{key}` is not a setting (text, muted, \
@@ -560,13 +550,13 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                     }
                 }
                 "shadow" => {
-                    let value: Value = root.get("shadow").catch(&ctx).map_err(failed)?;
+                    let value: Value = root.get("shadow").catch(ctx).map_err(failed)?;
                     let value = value
                         .as_object()
                         .ok_or_else(|| say("`shadow` is not an object".to_owned()))?;
                     for key in value.keys::<String>() {
-                        let key = key.catch(&ctx).map_err(failed)?;
-                        let number = number(&ctx, value, &key)?;
+                        let key = key.catch(ctx).map_err(failed)?;
+                        let number = number(ctx, value, &key)?;
                         match key.as_str() {
                             "opacity" => {
                                 if !(0.0..=1.0).contains(&number) {
@@ -597,6 +587,97 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
         }
         Ok(config)
     })
+}
+
+/// The rows the menu `name`'s `rows` function computes: the file is read
+/// and run again at every call, the way a menu's `list` command is run
+/// again. A menu whose `rows` were written in the file is answered by
+/// [`read`], not here.
+pub(crate) fn call_rows(path: &Path, name: &str) -> Result<Vec<Written>, Error> {
+    let source = std::fs::read_to_string(path).map_err(|e| Error {
+        message: format!("{}: {e}", path.display()),
+    })?;
+    run_rows(path, &compile(path, &source)?, name)
+}
+
+/// [`call_rows`] of an already compiled `module`.
+fn run_rows(path: &Path, module: &str, name: &str) -> Result<Vec<Written>, Error> {
+    let say = |message: String| Error {
+        message: format!("{}: {message}", path.display()),
+    };
+    with_export(path, module, |ctx, root| rows_of(ctx, root, name, &say))
+}
+
+/// The `export default` of the compiled `module`, its top-level code run
+/// to the end, handed to `read`.
+fn with_export<T, F>(path: &Path, module: &str, read: F) -> Result<T, Error>
+where
+    F: for<'js> FnOnce(&rquickjs::Ctx<'js>, &rquickjs::Object<'js>) -> Result<T, Error>,
+{
+    let say = |message: String| Error {
+        message: format!("{}: {message}", path.display()),
+    };
+    let runtime = Runtime::new().map_err(|e| say(format!("QuickJS: {e}")))?;
+    let context = Context::full(&runtime).map_err(|e| say(format!("QuickJS: {e}")))?;
+    context.with(|ctx| {
+        let failed = |e: CaughtError<'_>| say(describe(e));
+        let (evaluated, promise) = Module::declare(ctx.clone(), "config.js", module)
+            .catch(&ctx)
+            .map_err(failed)?
+            .eval()
+            .catch(&ctx)
+            .map_err(failed)?;
+        // A module's own top-level code runs on the job queue: drain it so
+        // the module has really run; a throw in it reaches us here as the
+        // promise's rejection, and `catch` turns that into our error.
+        while ctx.execute_pending_job() {}
+        if let Some(result) = promise.result::<Value>() {
+            result.catch(&ctx).map_err(failed)?;
+        }
+        let namespace = evaluated.namespace().catch(&ctx).map_err(failed)?;
+        let root: Value = namespace.get("default").catch(&ctx).map_err(failed)?;
+        let root = root
+            .as_object()
+            .ok_or_else(|| say("`export default` is not an object".to_owned()))?;
+        read(&ctx, root)
+    })
+}
+
+/// The rows the menu `name`'s `rows` function computes: the function is
+/// called with nothing, and its array is read as rows.
+fn rows_of<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    root: &rquickjs::Object<'js>,
+    name: &str,
+    say: &dyn Fn(String) -> Error,
+) -> Result<Vec<Written>, Error> {
+    let menus: Value = root.get("menus").catch(ctx).map_err(|e| say(describe(e)))?;
+    let menus = menus
+        .as_object()
+        .ok_or_else(|| say("`menus` is not an object of menus".to_owned()))?;
+    let menu: Value = menus.get(name).catch(ctx).map_err(|e| say(describe(e)))?;
+    let menu = menu
+        .as_object()
+        .ok_or_else(|| say(format!("`menus.{name}` is not an object")))?;
+    let rows: Value = menu.get("rows").catch(ctx).map_err(|e| say(describe(e)))?;
+    let function = rows
+        .as_function()
+        .ok_or_else(|| say(format!("`menus.{name}.rows` is not a function")))?;
+    let returned: Value = function.call(()).catch(ctx).map_err(|e| say(describe(e)))?;
+    let array = returned
+        .as_array()
+        .ok_or_else(|| say(format!("`menus.{name}.rows` is not an array of rows")))?;
+    let mut found = Vec::new();
+    for (nth, value) in array.iter::<Value>().enumerate() {
+        let value = value.catch(ctx).map_err(|e| say(describe(e)))?;
+        found.push(a_written(
+            ctx,
+            value,
+            &format!("menus.{name}.rows[{nth}]"),
+            say,
+        )?);
+    }
+    Ok(found)
 }
 
 /// The word `object`'s `name` names, or the error that it is missing or
@@ -707,7 +788,7 @@ fn menu<'js>(
     let mut menu = Menu {
         name: name.to_owned(),
         prompt: None,
-        rows: Vec::new(),
+        rows: MenuRows::Written(Vec::new()),
         list: None,
         run: None,
     };
@@ -723,7 +804,7 @@ fn menu<'js>(
                     say,
                 )?)
             }
-            "rows" => menu.rows = written(ctx, object, name, say)?,
+            "rows" => menu.rows = menu_rows(ctx, object, name, say)?,
             "list" => {
                 menu.list = Some(a_word(
                     ctx,
@@ -751,18 +832,24 @@ fn menu<'js>(
     }
     let key = format!("menus.{name}");
     match (&menu.rows, &menu.list, &menu.run) {
-        (rows, None, None) if !rows.is_empty() => {}
-        (rows, Some(_), Some(run)) if rows.is_empty() => {
+        (MenuRows::Written(rows), None, None) if !rows.is_empty() => {}
+        (MenuRows::Computed, None, None) => {}
+        (MenuRows::Written(rows), list, _run) if !rows.is_empty() && list.is_some() => {
+            return Err(say(format!(
+                "`{key}` has `rows` and `list`: one of the two"
+            )));
+        }
+        (MenuRows::Computed, Some(_), _) => {
+            return Err(say(format!(
+                "`{key}` has `rows` and `list`: one of the two"
+            )));
+        }
+        (MenuRows::Written(rows), Some(_), Some(run)) if rows.is_empty() => {
             if let Some(unclosed) = unclosed(run) {
                 return Err(say(format!(
                     "`{key}.run` has `{unclosed}` that no brace closes: the placeholders are {{label}} and {{payload}}"
                 )));
             }
-        }
-        (rows, list, _run) if !rows.is_empty() && list.is_some() => {
-            return Err(say(format!(
-                "`{key}` has `rows` and `list`: one of the two"
-            )));
         }
         (_, _, Some(_)) => {
             return Err(say(format!(
@@ -776,66 +863,99 @@ fn menu<'js>(
         }
         _ => {
             return Err(say(format!(
-                "`{key}` lists nothing: `rows`, or `list` with `run`"
+                "`{key}` lists nothing: `rows` written, a `rows` function, or `list` with `run`"
             )));
         }
     }
     Ok(menu)
 }
 
-/// The rows written in the `rows` of the menu `name`.
-fn written<'js>(
+/// What the `rows` of the menu `name` is: rows written in the file, or
+/// a function of them the box asks at every open.
+fn menu_rows<'js>(
     ctx: &rquickjs::Ctx<'js>,
     object: &rquickjs::Object<'js>,
     name: &str,
     say: &dyn Fn(String) -> Error,
-) -> Result<Vec<Written>, Error> {
+) -> Result<MenuRows, Error> {
     let value: Value = object
         .get("rows")
         .catch(ctx)
         .map_err(|e| say(describe(e)))?;
-    let rows = value
+    if value.as_function().is_some() {
+        return Ok(MenuRows::Computed);
+    }
+    if value.as_array().is_some() {
+        return Ok(MenuRows::Written(written(ctx, value, name, say)?));
+    }
+    Err(say(format!(
+        "`menus.{name}.rows` is not an array of rows, or a function making them"
+    )))
+}
+
+/// The rows written in the `rows` array of the menu `name`.
+fn written<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    value: Value<'js>,
+    name: &str,
+    say: &dyn Fn(String) -> Error,
+) -> Result<Vec<Written>, Error> {
+    let array = value
         .as_array()
         .ok_or_else(|| say(format!("`menus.{name}.rows` is not an array of rows")))?;
     let mut found = Vec::new();
-    for (nth, value) in rows.iter::<Value>().enumerate() {
+    for (nth, value) in array.iter::<Value>().enumerate() {
         let value = value.catch(ctx).map_err(|e| say(describe(e)))?;
-        let key = format!("menus.{name}.rows[{nth}]");
-        let row = value
-            .as_object()
-            .ok_or_else(|| say(format!("`{key}` is not an object")))?;
-        let mut written = Written {
-            label: String::new(),
-            keywords: String::new(),
-            run: String::new(),
-        };
-        for setting in row.keys::<String>() {
-            let setting = setting.catch(ctx).map_err(|e| say(describe(e)))?;
-            match setting.as_str() {
-                "label" => written.label = a_word(ctx, row, "label", &format!("{key}.label"), say)?,
-                "keywords" => {
-                    written.keywords =
-                        a_word(ctx, row, "keywords", &format!("{key}.keywords"), say)?
-                }
-                "run" => written.run = a_word(ctx, row, "run", &format!("{key}.run"), say)?,
-                other => {
-                    return Err(say(format!(
-                        "`{key}.{other}` is not a setting (label, keywords, run)"
-                    )));
-                }
-            }
-        }
-        if written.label.is_empty() {
-            return Err(say(format!("`{key}.label` is missing")));
-        }
-        if written.run.is_empty() {
-            return Err(say(format!(
-                "`{key}.run` is missing: a row needs the line it runs"
-            )));
-        }
-        found.push(written);
+        found.push(a_written(
+            ctx,
+            value,
+            &format!("menus.{name}.rows[{nth}]"),
+            say,
+        )?);
     }
     Ok(found)
+}
+
+/// The row the row-object `value` is, spelled `key` in errors: a label,
+/// the line picking it runs, and keywords to match by.
+fn a_written<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    value: Value<'js>,
+    key: &str,
+    say: &dyn Fn(String) -> Error,
+) -> Result<Written, Error> {
+    let row = value
+        .as_object()
+        .ok_or_else(|| say(format!("`{key}` is not an object")))?;
+    let mut written = Written {
+        label: String::new(),
+        keywords: String::new(),
+        run: String::new(),
+    };
+    for setting in row.keys::<String>() {
+        let setting = setting.catch(ctx).map_err(|e| say(describe(e)))?;
+        match setting.as_str() {
+            "label" => written.label = a_word(ctx, row, "label", &format!("{key}.label"), say)?,
+            "keywords" => {
+                written.keywords = a_word(ctx, row, "keywords", &format!("{key}.keywords"), say)?
+            }
+            "run" => written.run = a_word(ctx, row, "run", &format!("{key}.run"), say)?,
+            other => {
+                return Err(say(format!(
+                    "`{key}.{other}` is not a setting (label, keywords, run)"
+                )));
+            }
+        }
+    }
+    if written.label.is_empty() {
+        return Err(say(format!("`{key}.label` is missing")));
+    }
+    if written.run.is_empty() {
+        return Err(say(format!(
+            "`{key}.run` is missing: a row needs the line it runs"
+        )));
+    }
+    Ok(written)
 }
 
 /// A placeholder in `run` that no `}` closes, if there is one.
@@ -969,14 +1089,17 @@ mod tests {
         );
         let power = &config.menus[0];
         assert_eq!(power.prompt(), "power:", "a menu without a prompt is named");
-        assert_eq!(power.rows[0].keywords, "lock screen");
-        assert_eq!(power.rows[1].run, "hyprctl dispatch exit");
+        let MenuRows::Written(rows) = &power.rows else {
+            panic!("the power menu's rows were written");
+        };
+        assert_eq!(rows[0].keywords, "lock screen");
+        assert_eq!(rows[1].run, "hyprctl dispatch exit");
         let wallpaper = &config.menus[1];
         assert_eq!(
             (wallpaper.list.as_deref(), wallpaper.run.as_deref()),
             (Some("ls-walls"), Some("hypr-wp {payload} -p"))
         );
-        assert!(wallpaper.rows.is_empty());
+        assert!(matches!(wallpaper.rows, MenuRows::Written(ref rows) if rows.is_empty()));
         assert_eq!(config.menus[2].prompt(), "note:");
         assert_eq!(Config::default().windows.prompt, "window:");
         assert!(Config::default().menus.is_empty());
@@ -1052,5 +1175,61 @@ mod tests {
         assert_eq!(Corner::parse("bottom-right"), Some(Corner::BottomRight));
         assert_eq!(Corner::parse(" TopLeft "), Some(Corner::TopLeft));
         assert_eq!(Corner::parse("center"), None);
+    }
+
+    /// [`call_rows`] of a source, no file written: the module is
+    /// compiled and run as the box would run it.
+    fn rows_of_source(source: &str, name: &str) -> Result<Vec<Written>, Error> {
+        let module = nsh_bundler::compile_module("config.ts", source, &[]).map_err(|e| Error {
+            message: format!("config.ts: {e}"),
+        })?;
+        run_rows(Path::new("config.ts"), &module, name)
+    }
+
+    #[test]
+    fn a_rows_function_makes_a_computed_menu() {
+        let source = "export default { menus: { mode: { rows: () => \
+            [{ label: \"L\", keywords: \"k\", run: \"r\" }] } } }";
+        let config = parse(source).unwrap();
+        let menu = config.menus.last().unwrap();
+        assert!(matches!(menu.rows, MenuRows::Computed));
+        let rows = rows_of_source(source, "mode").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, "L");
+        assert_eq!(rows[0].keywords, "k");
+        assert_eq!(rows[0].run, "r");
+    }
+
+    #[test]
+    fn a_rows_function_excludes_a_list() {
+        let e = parse(
+            "export default { menus: { m: { rows: () => [], list: \"ls\", run: \"echo\" } } }",
+        )
+        .unwrap_err();
+        assert!(e.message.contains("one of the two"), "{}", e.message);
+    }
+
+    #[test]
+    fn rows_that_are_neither_array_nor_function_are_refused() {
+        let e = parse("export default { menus: { m: { rows: \"no\" } } }").unwrap_err();
+        assert!(
+            e.message.contains("not an array of rows, or a function"),
+            "{}",
+            e.message
+        );
+    }
+
+    #[test]
+    fn a_computing_function_is_held_to_the_rows_shape() {
+        let why = |source: &str| rows_of_source(source, "m").unwrap_err().message;
+        let e = why("export default { menus: { m: { rows: () => [{ label: \"L\" }] } } }");
+        assert!(e.contains("rows[0].run` is missing"), "{e}");
+        let e = why("export default { menus: { m: { rows: () => \"no\" } } }");
+        assert!(e.contains("`menus.m.rows` is not an array of rows"), "{e}");
+        let e = why("export default { menus: { m: { rows: () => { throw \"gone\" } } } }");
+        assert!(e.contains("gone"), "{e}");
+        // The menu the function belongs to is gone from the settings.
+        let e = why("export default {}");
+        assert!(e.contains("`menus` is not an object of menus"), "{e}");
     }
 }

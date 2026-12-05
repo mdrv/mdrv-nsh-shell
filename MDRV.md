@@ -127,10 +127,12 @@ detail and the keywords alike. The windows source lists the mapped
 clients by their focus history, the held row starting on the second
 (the window that has focus needs no moving), and Enter sends
 `focuswindow address:…` — on the user's Lua compositor,
-`hl.dsp.focus({ window = … })`. A menu's static `rows` carry their own
-command; a `list` menu runs its command on every open (three seconds
-to answer), reads `label<TAB>payload` lines, and its `run` template's
-`{label}` and `{payload}` are quoted whole, one shell word each.
+`hl.dsp.focus({ window = … })`. A menu's `rows` carry their own
+command — written in the file, or a function of them the box asks at
+every open, the settings computing but never reaching out; a `list`
+menu runs its command on every open (three seconds to answer), reads
+`label<TAB>payload` lines, and its `run` template's `{label}` and
+`{payload}` are quoted whole, one shell word each.
 
 Two facts the next change should not relearn: closing the box quits
 Linux apps by default, so the root sets `QuitMode::Explicit` — the

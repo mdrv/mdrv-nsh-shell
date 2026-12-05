@@ -1,7 +1,8 @@
 //! The settings' menus: a source each. A menu is rows written in the
-//! settings — a label and the line picking it runs — or the lines a
-//! command lists, each run through a line of the settings when picked: a
-//! wallpaper picker, a power menu, anything a shell line can do or list.
+//! settings — a label and the line picking it runs —, rows a function of
+//! the settings computes at every open, or the lines a command lists,
+//! each run through a line of the settings when picked: a wallpaper
+//! picker, a power menu, anything a shell line can do or list.
 
 use std::{
     io::Read,
@@ -12,6 +13,7 @@ use std::{
 use nsh_core::prelude::*;
 
 use crate::{
+    config,
     config::Config,
     source::{Deed, Row, Source, matching},
 };
@@ -24,13 +26,24 @@ pub(crate) struct Menu {
     /// The prompt before the line being typed at; the name and a colon
     /// when the settings give none.
     pub(crate) prompt: Option<String>,
-    /// The rows written in the settings.
-    pub(crate) rows: Vec<Written>,
+    /// Where the menu's rows come from.
+    pub(crate) rows: MenuRows,
     /// The command whose lines are the rows.
     pub(crate) list: Option<String>,
     /// The shell line a listed row runs, `{label}` and `{payload}`
     /// standing for the row's.
     pub(crate) run: Option<String>,
+}
+
+/// Where a menu's rows come from.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum MenuRows {
+    /// The rows written in the settings.
+    Written(Vec<Written>),
+    /// The settings call a function for them at every open; the box
+    /// asks the parser ([`config::call_rows`]), which reads and runs
+    /// the file again, the way a menu's `list` command is run again.
+    Computed,
 }
 
 /// A row written in the settings.
@@ -71,6 +84,9 @@ enum Listing {
 pub(crate) struct MenuSource {
     menu: Menu,
     listing: Signal<Listing>,
+    /// The rows the settings' function computed at the last open, or its
+    /// failure. A menu of written rows computes none.
+    computed: Signal<Result<Vec<Written>, String>>,
     /// Counts the opens: a list made for an open that went is dropped.
     opens: Signal<u64>,
 }
@@ -81,6 +97,7 @@ impl MenuSource {
         Self {
             menu,
             listing: signal(Listing::Making),
+            computed: signal(Ok(Vec::new())),
             opens: signal(0),
         }
     }
@@ -96,19 +113,13 @@ impl Source for MenuSource {
     }
 
     fn rows(&self, query: &str) -> Vec<Row> {
-        let written = self
-            .menu
-            .rows
-            .iter()
-            .map(|written| {
-                Row::new(
-                    written.label.clone(),
-                    None,
-                    &written.keywords,
-                    Deed::Shell(written.run.clone()),
-                )
-            })
-            .collect::<Vec<_>>();
+        let own = match &self.menu.rows {
+            MenuRows::Written(written) => written.iter().map(written_row).collect::<Vec<_>>(),
+            MenuRows::Computed => match self.computed.get() {
+                Ok(written) => written.iter().map(written_row).collect(),
+                Err(why) => vec![Row::plain(why, Deed::None)],
+            },
+        };
         let listed = match self.listing.get() {
             Listing::Making => vec![Row::plain("…", Deed::None)],
             Listing::Made(lines) => lines
@@ -117,12 +128,18 @@ impl Source for MenuSource {
                 .collect(),
             Listing::Failed(why) => vec![Row::plain(why, Deed::None)],
         };
-        matching(query, written.into_iter().chain(listed).collect())
+        matching(query, own.into_iter().chain(listed).collect())
     }
 
     // A list is made on every open: whatever it lists is listed as it is
     // now (a wallpaper added since, a device gone).
     fn opened(&self) {
+        // A computed menu's function runs as the box opens: the settings
+        // are read and run again, a few ms of the engine on this thread,
+        // the way a `list` command is run again.
+        if matches!(self.menu.rows, MenuRows::Computed) {
+            self.computed.set(compute(&self.menu));
+        }
         let Some(command) = self.menu.list.clone() else {
             return;
         };
@@ -143,6 +160,24 @@ impl Source for MenuSource {
             });
         });
     }
+}
+
+/// A row of the settings as the box shows it: the label, the keywords
+/// to match, and the line picking it runs.
+fn written_row(written: &Written) -> Row {
+    Row::new(
+        written.label.clone(),
+        None,
+        &written.keywords,
+        Deed::Shell(written.run.clone()),
+    )
+}
+
+/// The rows the menu's function computes: the settings are read and run
+/// again, or why they could not be.
+fn compute(menu: &Menu) -> Result<Vec<Written>, String> {
+    let path = config::path().ok_or_else(|| "the settings' directory is not known".to_owned())?;
+    config::call_rows(&path, &menu.name).map_err(|e| e.message)
 }
 
 /// One line of a list as a row: `label<TAB>payload` — the payload the
