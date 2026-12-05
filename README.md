@@ -79,6 +79,39 @@ hl.bind(mainMod .. ' + SHIFT + B', hl.dsp.exec_cmd('mdrv-bar emoji'))
 hl.bind(mainMod .. ' + C', hl.dsp.exec_cmd('mdrv-bar control'))
 ```
 
+## The launcher
+
+`mdrv-launch` is the run box a compositor bind opens: one layer window in
+a corner (the bottom right), the applications as text, the compositor's
+windows by name, and the menus of its own settings file — a wallpaper
+walker's list with a preview of the held row's picture, for one. The
+same binary runs it and drives it:
+
+| Word              | What the launcher does                        |
+| ----------------- | --------------------------------------------- |
+| `toggle [source]` | open the launcher, or close it when it is open |
+| `show [source]`   | open it                                        |
+| `hide`            | close it                                       |
+| `reload`          | read the settings file again                   |
+| `check`           | check the settings file                        |
+
+A source is named bare: `mdrv-launch toggle windows`, `mdrv-launch toggle
+wallpaper` for a menu of the settings. While it is open the keyboard is
+its own: type to filter, Up and Down walk the list (the box shows a
+window of rows that rolls along), Enter runs, and Ctrl+Enter, Shift+Enter,
+Alt+Enter and Tab run what the settings carry for them. The keys beyond
+Enter, the rows' previews, the menus' rows and the colors are all the
+settings file's (`~/.config/mdrv-launch/config.ts`), and its full
+reference is `MDRV.md`.
+
+Its settings are typed: beside the file the launcher keeps its TypeScript
+schema (`mdrv-launch.d.ts` and a `tsconfig.json` that reads it,
+rewritten whenever they differ from the binary's own rules). Wrap the
+file in `defineConfig` and an editor checks every key and shape as it is
+typed; `mdrv-launch check` applies the launcher's own rules and, when
+`tsc` is installed, the TypeScript's too. The launcher itself never
+reads types — its refusals at load stand as always.
+
 ## Configuring
 
 The settings are TypeScript at `~/.config/mdrv-bar/config.ts`, authored by
