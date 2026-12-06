@@ -28,6 +28,8 @@ use crate::{
 /// and the line being typed at end at the same line, so the box reads
 /// as one column of words.
 const ROW_PAD: f32 = 8.0;
+/// The little icon an application's row carries at its left.
+const ROW_ICON: f32 = 20.0;
 
 /// The corner's anchor, as the window model reads a corner.
 pub(crate) fn anchor(corner: Corner) -> WindowAnchor {
@@ -359,6 +361,24 @@ fn row(config: &Config, row: &Row, holding: bool) -> AnyElement {
         .detail
         .as_ref()
         .map(|detail| kept(detail, config.muted.color, config));
+    // An application's row carries its theme icon at the left, a small
+    // one — the row is a word, the picture a hint. A wallpaper's picture
+    // stays in the preview window: only icon previews draw here.
+    let glyph = match &row.preview {
+        Some(Preview::Icon(name)) => theme_icon(name.trim(), None, 32)
+            .filter(|path| path.extension().is_none_or(|ext| ext != "svg"))
+            .map(|path| {
+                image(
+                    ImageSrc::from(path.to_string_lossy().into_owned())
+                        .size(size(px(ROW_ICON), px(ROW_ICON))),
+                )
+                .w(px(ROW_ICON))
+                .h(px(ROW_ICON))
+                .flex_shrink(0.0)
+                .into_element()
+            }),
+        _ => None,
+    };
     // A row is the list's width, whatever it holds: a long label shrinks
     // to the room its detail leaves, down to an ellipsis.
     let view = view()
@@ -369,6 +389,10 @@ fn row(config: &Config, row: &Row, holding: bool) -> AnyElement {
         .gap(px(8.0))
         .px(px(ROW_PAD))
         .py(px(4.0));
+    let view = match glyph {
+        Some(glyph) => view.child(glyph),
+        None => view,
+    };
     let view = match detail {
         Some(detail) => view.child(detail),
         None => view,

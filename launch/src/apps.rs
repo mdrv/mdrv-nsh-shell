@@ -1,8 +1,9 @@
 //! The desktop's applications, as the `xdg` menu would list them: the
 //! `.desktop` files of the standard data directories, read as text only —
 //! a name and what runs it — listed by the box as one types, and run
-//! through the shell when chosen. No icons, no keywords, no localization
-//! tables: the launcher is a run box, not a menu.
+//! through the shell when chosen. Icons and the file's own keywords
+//! come along; no localization tables: the launcher is a run box, not
+//! a menu.
 
 use std::{
     cmp::Ordering,
@@ -30,6 +31,12 @@ pub(crate) struct Entry {
     pub(crate) terminal: bool,
     /// The theme icon's name the entry names (`Icon=`), or none.
     pub(crate) icon: String,
+    /// What the entry is beyond its name (`GenericName`), shown as the
+    /// row's detail and matched when one types.
+    pub(crate) summary: String,
+    /// The words the entry names itself by (`Keywords=`), matched when
+    /// one types, never shown.
+    pub(crate) keywords: String,
 }
 
 /// Reads every application of the standard data directories, one `Entry`
@@ -93,6 +100,8 @@ pub(crate) fn read(path: &Path) -> Option<Entry> {
     let mut name = None;
     let mut exec = None;
     let mut icon = None;
+    let mut summary = None;
+    let mut keywords = None;
     let mut terminal = false;
     let mut in_header = true;
     for line in source.lines() {
@@ -112,6 +121,18 @@ pub(crate) fn read(path: &Path) -> Option<Entry> {
         match key.trim() {
             "Name" => name = Some(value.to_owned()),
             "Icon" => icon = Some(value.to_owned()),
+            "GenericName" => summary = Some(value.to_owned()),
+            // The key's words are one list, `;`-separated.
+            "Keywords" => {
+                keywords = Some(
+                    value
+                        .split(';')
+                        .map(str::trim)
+                        .filter(|w| !w.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+            }
             "Exec" => exec = Some(value.to_owned()),
             "Terminal" => terminal = value.eq_ignore_ascii_case("true"),
             "NoDisplay" | "Hidden" if value.eq_ignore_ascii_case("true") => return None,
@@ -130,6 +151,8 @@ pub(crate) fn read(path: &Path) -> Option<Entry> {
         exec,
         terminal,
         icon: icon.unwrap_or_default(),
+        summary: summary.unwrap_or_default(),
+        keywords: keywords.unwrap_or_default(),
     })
 }
 
@@ -235,7 +258,15 @@ impl Source for Apps {
                 .map(|entry| {
                     // A graphical program driven from the shell:
                     // Ctrl+Enter runs it in the configured terminal.
-                    let row = Row::plain(entry.name.clone(), Deed::App(entry.clone())).on(
+                    let summary = (!entry.summary.is_empty()).then(|| entry.summary.clone());
+                    let keywords = format!("{} {}", entry.keywords, entry.summary);
+                    let row = Row::new(
+                        entry.name.clone(),
+                        summary,
+                        &keywords,
+                        Deed::App(entry.clone()),
+                    )
+                    .on(
                         Key::ControlEnter,
                         Deed::App(Entry {
                             terminal: true,
@@ -276,6 +307,8 @@ mod tests {
                 exec: "owl %U".to_owned(),
                 terminal: false,
                 icon: String::new(),
+                summary: String::new(),
+                keywords: String::new(),
             })
         );
 
@@ -335,6 +368,31 @@ mod tests {
         )
         .unwrap();
         assert!(read(&path).unwrap().terminal);
+    }
+
+    #[test]
+    fn an_entry_s_summary_and_keywords_come_along() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("web.desktop");
+        std::fs::write(
+            &path,
+            "[Desktop Entry]\nType=Application\nName=Fox\nExec=fox\n\
+             GenericName=Web Browser\nKeywords=web;browser;internet;\n",
+        )
+        .unwrap();
+        let entry = read(&path).unwrap();
+        assert_eq!(entry.summary, "Web Browser");
+        assert_eq!(entry.keywords, "web browser internet");
+        // The empty form stays empty: no row invents a summary.
+        let path = dir.path().join("bare2.desktop");
+        std::fs::write(
+            &path,
+            "[Desktop Entry]\nType=Application\nName=Quiet\nExec=quiet\n",
+        )
+        .unwrap();
+        let entry = read(&path).unwrap();
+        assert_eq!(entry.summary, "");
+        assert_eq!(entry.keywords, "");
     }
 
     #[test]
