@@ -309,6 +309,11 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
     let context = Context::full(&runtime).map_err(|e| say(format!("QuickJS: {e}")))?;
     context.with(|ctx| {
         let failed = |e: CaughtError<'_>| say(describe(e));
+        // `defineConfig`, a global that is nothing at all: the settings
+        // may wrap themselves in it so an editor checks their shape, and
+        // here it is seen through.
+        ctx.eval::<(), _>("globalThis.defineConfig = (config) => config")
+            .map_err(|e| say(format!("QuickJS: {e}")))?;
         let (evaluated, promise) = Module::declare(ctx.clone(), "config.js", module)
             .catch(&ctx)
             .map_err(failed)?
@@ -619,6 +624,73 @@ mod tests {
         assert!(
             wrong.message.contains("`export default` is not an object"),
             "{wrong}"
+        );
+    }
+
+    #[test]
+    fn a_define_config_wrapping_is_seen_through() {
+        let config =
+            parse("export default defineConfig({ position: 'left', colors: { text: '#fff' } });")
+                .unwrap();
+        assert_eq!(config.side, Side::Left);
+        assert_eq!(
+            config.colors.text.light,
+            crate::ui::theme::colors::TEXT.light
+        );
+    }
+
+    #[test]
+    fn the_schema_names_every_setting_the_bar_reads() {
+        let schema = include_str!("../mdrv-bar.d.ts");
+        for word in [
+            "position", "opacity", "locale", "watch", "power", "colors", "modules",
+        ] {
+            assert!(
+                schema.contains(&format!("{word}?")),
+                "the schema does not name the setting `{word}`"
+            );
+        }
+        for role in [
+            "bar",
+            "surface",
+            "text",
+            "muted",
+            "separator",
+            "hover",
+            "active",
+            "selected",
+            "urgent",
+            "focus",
+            "key",
+            "key_action",
+            "border",
+            "critical",
+            "warning",
+            "charging",
+        ] {
+            assert!(
+                schema.contains(&format!("{role}?: string")),
+                "the schema does not name the color role `{role}`"
+            );
+        }
+        for name in [
+            "workspaces",
+            "media",
+            "active_window",
+            "tray",
+            "battery",
+            "system",
+            "clock",
+            "keyboard",
+        ] {
+            assert!(
+                schema.contains(&format!("\"{name}\"")) || schema.contains(&format!("'{name}'")),
+                "the schema does not name the module `{name}`"
+            );
+        }
+        assert!(
+            schema.contains("declare function defineConfig"),
+            "the schema does not declare `defineConfig`"
         );
     }
 

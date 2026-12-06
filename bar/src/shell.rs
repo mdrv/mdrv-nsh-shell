@@ -360,6 +360,9 @@ pub fn Bar() -> impl IntoElement {
         loop {
             match commands.next().await {
                 Item::Word(command) => match command {
+                    // Never sent on the socket; the sender answers it
+                    // itself.
+                    Command::Check => {}
                     Command::Toggle => shown.set(!shown.get_untracked()),
                     Command::Show => shown.set(true),
                     Command::Hide => shown.set(false),

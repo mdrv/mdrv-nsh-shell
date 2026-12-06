@@ -49,6 +49,9 @@ pub enum Command {
     Flip,
     /// Read the configuration file again and apply it.
     Reload,
+    /// Apply the settings' rules and, when `tsc` is here, the types.
+    /// Never sent on the socket: the sender answers it itself.
+    Check,
 }
 
 impl Command {
@@ -68,6 +71,7 @@ impl Command {
             Self::Right => "right",
             Self::Flip => "flip",
             Self::Reload => "reload",
+            Self::Check => "check",
         }
     }
 

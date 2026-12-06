@@ -4,8 +4,10 @@
 //! QuickShell bar, so a compositor key binding can drive it.
 
 use clap::Parser;
-
-use mdrv_bar::ipc::{self, Command};
+use mdrv_bar::{
+    ipc::{self, Command},
+    write_schema,
+};
 
 /// The bar: a strip along an edge of every screen, and the on-screen
 /// keyboard. Run with a command below to drive the bar that is already
@@ -29,8 +31,63 @@ fn main() -> std::process::ExitCode {
         }
         // A command for the running bar; clap has validated the word and
         // answers `--help` and a wrong word itself.
-        Ok(cli) => send(cli.command),
+        Ok(cli) => {
+            if cli.command == Command::Check {
+                check();
+            }
+            send(cli.command)
+        }
         Err(error) => error.exit(),
+    }
+}
+
+/// Applies the settings' rules and, when `tsc` is here, the types —
+/// then leaves with 0 or 1 before any socket word is sent.
+fn check() {
+    env_logger::init();
+    // The schema the running bar keeps beside the settings, so what
+    // `tsc` reads are this binary's rules even when the bar is not
+    // running.
+    if let Err(e) = write_schema() {
+        log::error!("the schema cannot be written: {e}");
+        std::process::exit(2);
+    }
+    let mut ok = true;
+    match mdrv_bar::check_settings() {
+        Ok(()) => println!("settings: ok"),
+        Err(message) => {
+            eprintln!("{message}");
+            ok = false;
+        }
+    }
+    match mdrv_bar::settings_dir() {
+        Some(dir) => {
+            let tsconfig = dir.join("tsconfig.json");
+            match std::process::Command::new("tsc")
+                .arg("--noEmit")
+                .arg("--pretty")
+                .arg("false")
+                .arg("-p")
+                .arg(&tsconfig)
+                .status()
+            {
+                Ok(status) if status.success() => println!("typescript: ok"),
+                Ok(status) => {
+                    eprintln!(
+                        "typescript: tsc found faults ({})",
+                        status.code().unwrap_or(-1)
+                    );
+                    ok = false;
+                }
+                Err(_) => {
+                    println!("typescript: `tsc` is not here to run; the editor's types still hold")
+                }
+            }
+        }
+        None => println!("typescript: no settings' directory, so no types to check"),
+    }
+    if !ok {
+        std::process::exit(1);
     }
 }
 
@@ -61,6 +118,9 @@ fn run() -> std::process::ExitCode {
     use std::process::Termination;
 
     env_logger::init();
+    if let Err(e) = write_schema() {
+        log::warn!("the schema cannot be written: {e}");
+    }
     nsh_platform_linux::run_app(
         // The clock's popup window is an always-open layer window that
         // lets the pointer through wherever nothing shows
@@ -102,14 +162,15 @@ fn run() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use clap::CommandFactory;
+
+    use super::*;
 
     #[test]
     fn the_cli_has_the_socket_words() {
         for word in [
             "toggle", "show", "hide", "menu", "osk", "emoji", "top", "bottom", "left", "right",
-            "flip", "reload",
+            "flip", "reload", "check",
         ] {
             let cli = Cli::try_parse_from(["mdrv-bar", word]).unwrap();
             assert_eq!(cli.command.as_word(), word);

@@ -147,6 +147,14 @@ export default defineConfig({
 The colors are one word each: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`,
 the same in both appearances.
 
+The bar keeps its TypeScript schema beside the file — `mdrv-bar.d.ts`
+and a `tsconfig.json`, rewritten when they differ from the running
+binary's rules — so an editor checks the settings' shape as they are
+typed; the `defineConfig` wrap is a global that is nothing at all, seen
+through so the editor has something to hold on to. `mdrv-bar check`
+applies the bar's rules on the file and, when `tsc` is installed, the
+types.
+
 ## Building
 
 The workspace expects the nsh fork next to it (`../nsh/crates/...`, see
