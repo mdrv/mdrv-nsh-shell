@@ -15,9 +15,14 @@ use nsh_core::{
 use nsh_osk::Osk;
 use nsh_upower::Upower;
 
-use super::ui::{self, bar_button, theme};
-use super::{Side, TrayPart, battery, control, emoji, keyboard, system, tray};
-use crate::config::Locale;
+use super::{
+    Side, TrayPart, battery, control, emoji, keyboard, system, tray,
+    ui::{self, bar_button, theme},
+};
+use crate::{
+    config::{Locale, Part},
+    ui::theme::Palette,
+};
 
 /// One calendar day's cell.
 const CELL: f32 = 40.0;
@@ -111,13 +116,16 @@ pub(crate) enum Popup {
 pub(crate) type Showing = Signal<Option<(usize, Popup)>>;
 
 /// The right end of the strip (its bottom along a vertical edge): the
-/// battery (when there is one to show), the machine's memory and the
-/// graphics memory (when a card reports any), a hairline, the clock, the
-/// keyboard (when there is one), the hide button, which points off
-/// `side`'s edge. Along a vertical edge the groups stack, the hairlines
-/// lie flat, the battery is its glyph and the clock its hours over its
-/// minutes.
+/// modules the settings list after the active window's title, in their
+/// order — the tray's items, the battery, the machine's memory and its
+/// graphics memory, the clock, the keyboard (each when there is one to
+/// show) — then the ways to the emoji, the controls and out of view, the
+/// hide button, which points off `side`'s edge. A hairline stands
+/// between whatever two modules are shown. Along a vertical edge the
+/// groups stack, the hairlines lie flat, the battery is its glyph and
+/// the clock its hours over its minutes.
 pub(crate) fn right(
+    parts: &[Part],
     hide: impl Fn() + 'static,
     upower: Option<Upower>,
     tray: Option<TrayPart>,
@@ -129,6 +137,7 @@ pub(crate) fn right(
     emoji: Signal<Option<usize>>,
     control: Signal<Option<usize>>,
     anchor: ElementRef,
+    palette: &Palette,
 ) -> AnyElement {
     let now = signal(clock());
     set_interval(Duration::from_secs(1), move || now.set(clock()));
@@ -137,43 +146,99 @@ pub(crate) fn right(
     } else {
         view().flex_row().items_center().h_full()
     };
-    if let Some(part) = tray {
-        group = group.child(ui::text::separator(vertical)).child(tray::tray(
-            part.tray,
-            part.menus,
-            part.display,
-            part.width,
-            vertical,
-        ));
+    let mut shown: Vec<AnyElement> = Vec::new();
+    for part in parts {
+        let mut pieces: Vec<AnyElement> = Vec::new();
+        match part {
+            Part::Tray => {
+                if let Some(part) = tray.clone() {
+                    pieces.push(tray::tray(
+                        part.tray,
+                        part.menus,
+                        part.display,
+                        part.width,
+                        vertical,
+                        palette,
+                    ));
+                }
+            }
+            Part::Battery => {
+                if let Some(upower) = upower.clone() {
+                    pieces.push(battery::battery(upower, vertical, palette));
+                }
+            }
+            Part::System => {
+                if let Some(graphics) = system::graphics(vertical, palette) {
+                    pieces.push(graphics);
+                }
+                pieces.push(system::memory(vertical, palette));
+            }
+            Part::Clock => pieces.push(time(
+                now,
+                showing,
+                on_screen,
+                anchor.clone(),
+                vertical,
+                palette,
+            )),
+            _ => {}
+        }
+        if pieces.is_empty() {
+            continue;
+        }
+        if !shown.is_empty() {
+            shown.push(ui::text::separator(vertical, *palette));
+        }
+        shown.extend(pieces);
     }
-    if let Some(upower) = upower {
-        group = group
-            .child(ui::text::separator(vertical))
-            .child(battery::battery(upower, vertical));
+    for piece in shown {
+        group = group.child(piece);
     }
-    if let Some(graphics) = system::graphics(vertical) {
-        group = group.child(ui::text::separator(vertical)).child(graphics);
-    }
-    group = group
-        .child(ui::text::separator(vertical))
-        .child(system::memory(vertical));
-    // Hovering the time shows the date beside the strip, pressing it the
-    // calendar. The listeners sit on the text itself: a bare view around
-    // it has no size of its own, and a view the pick misses hears none of
-    // the mouse.
+    group
+        .children(
+            parts
+                .contains(&Part::Keyboard)
+                .then(|| osk)
+                .flatten()
+                .map(|osk| keyboard::toggle(osk, vertical, palette)),
+        )
+        .child(emoji::toggle(emoji, vertical, on_screen, palette))
+        .child(control::toggle(control, vertical, on_screen, palette))
+        .child(
+            bar_button()
+                .colors(*palette)
+                .vertical(vertical)
+                .accessibility_label("Hide the bar")
+                .on_press(hide)
+                .child(ui::text::label(side.hide_glyph(), palette.muted)),
+        )
+        .into_element()
+}
+
+/// The strip's time: hovering it shows the date beside the strip,
+/// pressing it the calendar. The listeners sit on the text itself: a
+/// bare view around it has no size of its own, and a view the pick
+/// misses hears none of the mouse. Leaving the clock clears the date's
+/// preview — the popup's own scrim closes it too, whichever surface the
+/// compositor hands the pointer: Hyprland does not always move it onto
+/// the popup when the popup maps, and does not always keep it on the
+/// strip either. The time carries the ref the date's and the calendar's
+/// windows anchor their cards to: an overlay in either window, placed
+/// beside this element as the two windows lie on the screen.
+fn time(
+    now: Signal<SharedString>,
+    showing: Showing,
+    on_screen: usize,
+    anchor: ElementRef,
+    vertical: bool,
+    palette: &Palette,
+) -> AnyElement {
     let (entered, picked) = (showing, showing);
     let entered = move |_: &nsh_core::element::MouseEvent| {
         entered.set(Some((on_screen, Popup::Date)));
     };
-    // Leaving the clock clears the date's preview. The popup's own scrim
-    // closes it too, whichever surface the compositor hands the pointer:
-    // Hyprland does not always move it onto the popup when the popup
-    // maps, and does not always keep it on the strip either.
     let picked = move || picked.set(Some((on_screen, Popup::Calendar)));
-    // The time carries the ref the date's and the calendar's windows
-    // anchor their cards to: an overlay in either window, placed beside
-    // this element as the two windows lie on the screen.
-    let time = if vertical {
+    if vertical {
         let (enter_top, pick_top) = (entered, picked);
         let (enter_bottom, pick_bottom) = (entered, picked);
         view()
@@ -185,7 +250,7 @@ pub(crate) fn right(
                     .font_family(theme::FONT)
                     .text_size(px(theme::TEXT))
                     .number_of_lines(1)
-                    .text_color(theme::colors::TEXT)
+                    .text_color(palette.text)
                     .on_mouse_enter(enter_top)
                     .on_press(pick_top),
             )
@@ -194,7 +259,7 @@ pub(crate) fn right(
                     .font_family(theme::FONT)
                     .text_size(px(theme::TEXT))
                     .number_of_lines(1)
-                    .text_color(theme::colors::TEXT)
+                    .text_color(palette.text)
                     .on_mouse_enter(enter_bottom)
                     .on_press(pick_bottom),
             )
@@ -207,27 +272,13 @@ pub(crate) fn right(
                     .text_size(px(theme::TEXT))
                     .number_of_lines(1)
                     .tabular_nums()
-                    .text_color(theme::colors::TEXT)
+                    .text_color(palette.text)
                     .px(px(10.0))
                     .on_mouse_enter(entered)
                     .on_press(picked),
             )
             .into_element()
-    };
-    group
-        .child(ui::text::separator(vertical))
-        .child(time)
-        .children(osk.map(|osk| keyboard::toggle(osk, vertical)))
-        .child(emoji::toggle(emoji, vertical, on_screen))
-        .child(control::toggle(control, vertical, on_screen))
-        .child(
-            bar_button()
-                .vertical(vertical)
-                .accessibility_label("Hide the bar")
-                .on_press(hide)
-                .child(ui::text::label(side.hide_glyph(), theme::colors::MUTED)),
-        )
-        .into_element()
+    }
 }
 
 /// Now, as the strip shows it.
@@ -254,11 +305,13 @@ pub(crate) fn preview_window(
     side: Signal<Side>,
     locale: Signal<Locale>,
     clock: ElementRef,
+    palette: &Palette,
 ) -> AnyElement {
     let width = display.bounds.size.width.0;
     let height = display.bounds.size.height.0;
     let (opened, placed, placed_side, cards_locale, cards_clock) =
         (showing, showing, side, locale, clock);
+    let colors = *palette;
 
     // The tray's menus' twin: the whole screen at the menu layer, the
     // same root, the same scrim, the card inside a dynamic like the menu
@@ -316,7 +369,7 @@ pub(crate) fn preview_window(
                             view()
                                 .w_full()
                                 .h_full()
-                                .bg(theme::bar(0.02))
+                                .bg(colors.painted(0.02))
                                 .on_press(move || scrim.set(None)),
                         )
                         .child({
@@ -331,7 +384,7 @@ pub(crate) fn preview_window(
                                         }
                                     }
                                 })
-                                .child(date_card(cards_locale));
+                                .child(date_card(cards_locale, colors));
                             beside_clock(cards_clock, placed_side, card)
                         })
                         .into_element(),
@@ -352,10 +405,12 @@ pub(crate) fn calendar_window(
     locale: Signal<Locale>,
     month: Signal<i32>,
     clock: ElementRef,
+    palette: &Palette,
 ) -> AnyElement {
     let (width, height) = (display.bounds.size.width.0, display.bounds.size.height.0);
     let (placed, cards_locale, placed_side, placed_month, cards_clock) =
         (showing, locale, side, month, clock);
+    let colors = *palette;
 
     nsh_core::element::desktop::window()
         .id(format!("cal-{index}"))
@@ -389,13 +444,13 @@ pub(crate) fn calendar_window(
                             view()
                                 .w_full()
                                 .h_full()
-                                .bg(theme::bar(0.02))
+                                .bg(colors.painted(0.02))
                                 .on_press(close),
                         )
                         .child(beside_clock(
                             cards_clock,
                             placed_side,
-                            calendar_card(placed_month, cards_locale),
+                            calendar_card(placed_month, cards_locale, colors),
                         ))
                         .into_element(),
                 )
@@ -432,29 +487,26 @@ fn beside_clock(
 }
 
 /// A panel card: the popup surface itself.
-fn card() -> nsh_core::element::View {
+fn card(colors: Palette) -> nsh_core::element::View {
     view()
         .flex_col()
         .p(px(12.0))
         .rounded(px(theme::RADIUS))
-        .bg(theme::colors::SURFACE)
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::colors::BORDER)
+        .border_color(colors.border)
         .shadow_2xl()
 }
 
 /// The date card: the weekday and the date, as of now.
-fn date_card(locale: Signal<Locale>) -> AnyElement {
-    card()
+fn date_card(locale: Signal<Locale>, colors: Palette) -> AnyElement {
+    card(colors)
         .w(px(280.0))
         .h(px(64.0))
         .justify_center()
         .child(dynamic(move || {
             let date = chrono::Local::now().date_naive();
-            Some(ui::text::label(
-                date_of(date, locale.get()),
-                theme::colors::TEXT,
-            ))
+            Some(ui::text::label(date_of(date, locale.get()), colors.text))
         }))
         .into_element()
 }
@@ -479,12 +531,12 @@ fn date_of(date: chrono::NaiveDate, locale: Locale) -> SharedString {
 
 /// The calendar card: the days' names, then the month's days in weeks,
 /// its arrows turning the months.
-fn calendar_card(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
-    card()
+fn calendar_card(month: Signal<i32>, locale: Signal<Locale>, colors: Palette) -> AnyElement {
+    card(colors)
         .w(px(CELL * 7.0 + 24.0))
         .h(px(24.0 + 44.0 + 6.0 + 20.0 + 6.0 + 6.0 * CELL))
         .gap(px(6.0))
-        .child(header(month, locale))
+        .child(header(month, locale, colors))
         .child(dynamic(move || {
             let (_, _, days_short) = names(locale.get());
             view().flex_row().children(days_short.map(|name| {
@@ -493,7 +545,7 @@ fn calendar_card(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(ui::text::label(name, theme::colors::MUTED))
+                    .child(ui::text::label(name, colors.muted))
             }))
         }))
         .child(dynamic(move || {
@@ -516,9 +568,9 @@ fn calendar_card(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
                     let label = ui::text::label(
                         day.to_string(),
                         if day == shifted.day() {
-                            theme::colors::TEXT
+                            colors.text
                         } else {
-                            theme::colors::MUTED
+                            colors.muted
                         },
                     );
                     let cell = view()
@@ -536,7 +588,7 @@ fn calendar_card(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(theme::RADIUS))
-                                .bg(theme::colors::ACTIVE)
+                                .bg(colors.active)
                                 .child(label),
                         )
                     } else {
@@ -561,17 +613,18 @@ fn calendar_card(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
 
 /// The calendar's header: the month turned back, its name and year, and
 /// the month turned on.
-fn header(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
+fn header(month: Signal<i32>, locale: Signal<Locale>, colors: Palette) -> AnyElement {
     let (back, on) = (month, month);
     view()
         .flex_row()
         .items_center()
         .child(
             bar_button()
+                .colors(colors)
                 .vertical(false)
                 .accessibility_label("The month before")
                 .on_press(move || back.set(back.get().saturating_sub(1)))
-                .child(ui::text::label("\u{e5e7}", theme::colors::MUTED)),
+                .child(ui::text::label("\u{e5e7}", colors.muted)),
         )
         .child(
             view()
@@ -595,24 +648,26 @@ fn header(month: Signal<i32>, locale: Signal<Locale>) -> AnyElement {
                             names(locale.get()).0[month_of.month0() as usize],
                             month_of.year()
                         ),
-                        theme::colors::TEXT,
+                        colors.text,
                     ))
                 })),
         )
         .child(
             bar_button()
+                .colors(colors)
                 .vertical(false)
                 .accessibility_label("The month after")
                 .on_press(move || on.set(on.get().saturating_add(1)))
-                .child(ui::text::label("\u{e5e8}", theme::colors::MUTED)),
+                .child(ui::text::label("\u{e5e8}", colors.muted)),
         )
         .into_element()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Locale, date_of};
     use chrono::NaiveDate;
+
+    use super::{Locale, date_of};
 
     #[test]
     fn the_date_says_itself_in_each_locale() {

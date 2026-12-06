@@ -7,10 +7,11 @@ use nsh_core::{
 };
 use nsh_hyprland::Hyprland;
 
-use super::ui::{self, theme};
+use super::ui;
+use crate::ui::theme::Palette;
 
 /// The active window's title (its class when it has none).
-pub(crate) fn center(hypr: Option<Hyprland>) -> AnyElement {
+pub(crate) fn center(hypr: Option<Hyprland>, palette: &Palette) -> AnyElement {
     let title = hypr.map(|hypr| {
         computed(move || {
             hypr.active_window().with(|window| {
@@ -38,16 +39,19 @@ pub(crate) fn center(hypr: Option<Hyprland>) -> AnyElement {
         .items_center()
         .justify_center()
         .child(match title {
-            Some(title) => ui::text::centered_ellipsis(title, theme::colors::MUTED),
-            None => ui::text::centered_ellipsis(SharedString::from(""), theme::colors::MUTED),
+            Some(title) => ui::text::centered_ellipsis(title, palette.muted),
+            None => ui::text::centered_ellipsis(SharedString::from(""), palette.muted),
         })
         .into_element()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-    use std::{path::PathBuf, sync::Mutex};
+    use std::{
+        path::PathBuf,
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
 
     use nsh_hyprland::testing::Compositor;
     use nsh_testing::Headless;
@@ -70,9 +74,9 @@ mod tests {
         view()
             .relative()
             .w(px(360.0))
-            .h(px(theme::HEIGHT))
+            .h(px(crate::ui::theme::HEIGHT))
             .flex_row()
-            .child(center(Some(hypr)))
+            .child(center(Some(hypr), &Palette::default()))
     }
 
     #[test]

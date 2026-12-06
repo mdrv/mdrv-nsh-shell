@@ -16,6 +16,8 @@
 //! from the one it lies on, and `mdrv-bar reload` reads the settings file
 //! again — as its watcher does when the file changes.
 
+use std::sync::Arc;
+
 use nsh_audio::Audio;
 use nsh_core::{
     desktop::{
@@ -33,13 +35,11 @@ use nsh_mpris::Mpris;
 use nsh_osk::Osk;
 use nsh_upower::Upower;
 
-use std::sync::Arc;
-
 use crate::{
-    config,
+    config::{self, Part},
     ipc::{self, Command, Item},
     modules, osk,
-    ui::{self, theme},
+    ui::{self, theme, theme::Palette},
 };
 
 /// The services the strip reads, those the machine answers with; a strip
@@ -285,6 +285,10 @@ pub fn Bar() -> impl IntoElement {
     let keyboard_opacity = signal(config.keyboard);
     let locale = signal(config.locale);
     let power_confirm = signal(config.power_confirm);
+    // The strip's colors and the things it shows: a reload paints again,
+    // and builds the strip again in the list's order.
+    let palette = signal(config.colors);
+    let parts = signal(config.modules);
     // What the user wants, and whether the strip's window is up: the
     // strip slides out before its window goes.
     let shown = signal(true);
@@ -393,6 +397,8 @@ pub fn Bar() -> impl IntoElement {
                 Item::Config(found) => match found {
                     Ok(config) => {
                         side.set(config.side);
+                        palette.set(config.colors);
+                        parts.set(config.modules.clone());
                         bar_opacity.set(config.bar);
                         keyboard_opacity.set(config.keyboard);
                         locale.set(config.locale);
@@ -426,6 +432,8 @@ pub fn Bar() -> impl IntoElement {
     });
     let bars = dynamic(move || {
         let _rebuild = side.get();
+        let _repaint = palette.get();
+        let _reorder = parts.get();
         let monitors = monitors
             .as_ref()
             .map(|monitors| monitors.get())
@@ -441,9 +449,10 @@ pub fn Bar() -> impl IntoElement {
                     display: index,
                     width: display.bounds.size.width.0,
                 });
+                let colors = palette.get_untracked();
                 let menu = tray
                     .clone()
-                    .map(|tray| modules::menu_window(tray, menus, display, index, side));
+                    .map(|tray| modules::menu_window(tray, menus, display, index, side, &colors));
                 let keyboard = services.osk.clone().map(|keyboard| {
                     osk::windows(
                         keyboard,
@@ -453,6 +462,7 @@ pub fn Bar() -> impl IntoElement {
                         side,
                         keyboard_opacity,
                         locale,
+                        &colors,
                     )
                 });
                 // The clock's element, which the date's and the calendar's
@@ -467,6 +477,8 @@ pub fn Bar() -> impl IntoElement {
                     mounted,
                     side,
                     bar_opacity,
+                    palette,
+                    parts,
                     clock_showing,
                     ws_showing,
                     emoji_showing,
@@ -483,6 +495,7 @@ pub fn Bar() -> impl IntoElement {
                     side,
                     locale,
                     clock_ref,
+                    &colors,
                 ));
                 windows.push(modules::workspaces_popup_window(
                     ws_showing,
@@ -490,6 +503,7 @@ pub fn Bar() -> impl IntoElement {
                     display,
                     index,
                     side,
+                    &colors,
                 ));
                 windows.push(modules::emoji_picker_window(
                     emoji_showing,
@@ -499,6 +513,7 @@ pub fn Bar() -> impl IntoElement {
                     side,
                     locale,
                     emoji_recent,
+                    &colors,
                 ));
                 windows.push(modules::control_window(
                     control_showing,
@@ -507,6 +522,7 @@ pub fn Bar() -> impl IntoElement {
                     index,
                     side,
                     power_confirm,
+                    &colors,
                 ));
                 windows
             })
@@ -595,6 +611,8 @@ fn bar_window(
     mounted: Signal<bool>,
     side: Signal<Side>,
     opacity: Signal<f32>,
+    palette: Signal<Palette>,
+    parts: Signal<Vec<Part>>,
     showing: modules::Showing,
     ws_showing: modules::WsShowing,
     emoji: Signal<Option<usize>>,
@@ -624,6 +642,8 @@ fn bar_window(
                 mounted,
                 side,
                 opacity,
+                palette,
+                parts,
                 showing,
                 ws_showing,
                 emoji,
@@ -646,6 +666,8 @@ fn strip(
     mounted: Signal<bool>,
     side: Signal<Side>,
     opacity: Signal<f32>,
+    palette: Signal<Palette>,
+    parts: Signal<Vec<Part>>,
     showing: modules::Showing,
     ws_showing: modules::WsShowing,
     emoji: Signal<Option<usize>>,
@@ -680,10 +702,14 @@ fn strip(
     });
     let vertical = side.get_untracked().vertical();
     let painted = opacity;
+    // The palette of the moment: the windows are built again on a
+    // reload, and the strip's pieces read their color from this copy.
+    let colors = palette.get_untracked();
+    let listed = parts.get_untracked();
     let strip = view()
         .relative()
         .select_none()
-        .bg(move || theme::bar(painted.get()))
+        .bg(move || colors.painted(painted.get()))
         .bind_translate_x(&x)
         .bind_translate_y(&y);
     let strip = if vertical {
@@ -701,16 +727,24 @@ fn strip(
     };
     strip
         .child(modules::left(
+            &listed,
             services.hypr.clone(),
             monitor,
             services.mpris.clone(),
             vertical,
             ws_showing,
             on_screen,
+            &colors,
         ))
-        .children(modules::center(services.hypr.clone(), vertical))
+        .children(modules::center(
+            &listed,
+            services.hypr.clone(),
+            vertical,
+            &colors,
+        ))
         .child(view().flex_1())
         .child(modules::right(
+            &listed,
             move || shown.set(false),
             services.upower.clone(),
             tray,
@@ -722,6 +756,7 @@ fn strip(
             emoji,
             control,
             clock,
+            &colors,
         ))
 }
 

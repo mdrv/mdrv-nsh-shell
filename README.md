@@ -128,17 +128,24 @@ keeps its settings and says why in its log.
 | `locale`           | `en`     | the language the day and the month are named in: `en` or `id`                |
 | `watch`            | `true`   | whether a change of the file applies while the bar runs                      |
 | `power.confirm`    | `true`   | whether a power word asks again before it goes through; `false` acts at once |
+| `colors`           | —        | the roles the strip paints with, as CSS colors: `bar`, `surface`, `text`, `muted`, `separator`, `hover`, `active`, `selected`, `urgent`, `focus`, `key`, `key_action`, `border`, `critical`, `warning`, `charging`; a role not named keeps its own |
+| `modules`          | all      | the modules the strip shows, in order, edge to edge; a module not named does not show |
 
 ```ts
 // ~/.config/mdrv-bar/config.ts
-export default {
+export default defineConfig({
 	position: 'bottom',
 	opacity: { bar: 0.72, keyboard: 1.0 },
 	locale: 'en',
 	watch: true,
 	power: { confirm: true },
-}
+	modules: ['workspaces', 'tray', 'clock'], // the rest stays off
+	colors: { selected: '#64727d' }, // the roles not named keep theirs
+})
 ```
+
+The colors are one word each: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`,
+the same in both appearances.
 
 ## Building
 

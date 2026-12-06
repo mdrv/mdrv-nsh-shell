@@ -10,23 +10,86 @@
 //! settings it had.
 //!
 //! ```ts
-//! export default {
+//! export default defineConfig({
 //!   position: "bottom", // "top", "left" or "right" too
 //!   opacity: { bar: 0.72, keyboard: 1.0 },
 //!   locale: "en", // or "id": the day and month the popup names
 //!   watch: true,
-//! };
+//!   modules: ["workspaces", "clock"], // the rest stays off
+//!   colors: { selected: "#64727d" }, // the roles not named keep theirs
+//! });
 //! ```
+//!
+//! The bar keeps its TypeScript schema (`mdrv-bar.d.ts`, a
+//! `tsconfig.json`) beside the file, rewritten when they differ from
+//! its rules, so an editor checks what is typed; `mdrv-bar check`
+//! applies the bar's rules and, when `tsc` is installed, the types.
+//! The `defineConfig` wrap is a global that is nothing at all, seen
+//! through here so the editor has something to hold on to.
 
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
 use rquickjs::{CatchResultExt, CaughtError, Context, Module, Runtime, Value};
-use std::sync::Arc;
 
-use crate::shell::Side;
+use crate::{shell::Side, ui::theme::Palette};
+
+/// A thing the strip may show, in the order the settings list them: one
+/// left out is not shown, and the strip keeps its own ways out of view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The workspaces of the bar's monitor.
+    Workspaces,
+    /// The active player's track (a horizontal edge only).
+    Media,
+    /// The active window's title, centered (a horizontal edge only).
+    ActiveWindow,
+    /// The tray's items.
+    Tray,
+    /// The battery.
+    Battery,
+    /// The memory and the GPU's memory.
+    System,
+    /// The clock, the date and the calendar.
+    Clock,
+    /// The way to the on-screen keyboard.
+    Keyboard,
+}
+
+impl Part {
+    /// The modules in the order the strip has shown them, before the
+    /// settings could say otherwise.
+    pub(crate) fn defaults() -> Vec<Self> {
+        vec![
+            Self::Workspaces,
+            Self::Media,
+            Self::ActiveWindow,
+            Self::Tray,
+            Self::Battery,
+            Self::System,
+            Self::Clock,
+            Self::Keyboard,
+        ]
+    }
+
+    /// The word the settings name it by.
+    pub(crate) fn parse(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "workspaces" => Some(Self::Workspaces),
+            "media" => Some(Self::Media),
+            "active_window" | "active-window" => Some(Self::ActiveWindow),
+            "tray" => Some(Self::Tray),
+            "battery" => Some(Self::Battery),
+            "system" => Some(Self::System),
+            "clock" => Some(Self::Clock),
+            "keyboard" => Some(Self::Keyboard),
+            _ => None,
+        }
+    }
+}
 
 /// The settings, as the file gives them or by default.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +109,10 @@ pub(crate) struct Config {
     /// Whether the card's power asks answer through a confirm card
     /// (default on): without one, a pressed glyph acts at once.
     pub(crate) power_confirm: bool,
+    /// The colors of the strip, the settings' `colors` over the defaults.
+    pub(crate) colors: Palette,
+    /// The things the strip shows, in the settings' `modules` order.
+    pub(crate) modules: Vec<Part>,
 }
 
 /// The language the popup's day and month are named in.
@@ -72,7 +139,7 @@ impl Config {
     /// The settings as a line for the log.
     pub(crate) fn describe(&self) -> String {
         format!(
-            "the strip on the {} edge at {}, the keyboard at {}, days in {}, the file {},              the power {}",
+            "the strip on the {} edge at {}, the keyboard at {}, days in {}, the file {}, the power {}, {} modules",
             self.side.name(),
             self.bar,
             self.keyboard,
@@ -86,6 +153,7 @@ impl Config {
             } else {
                 "acts at once"
             },
+            self.modules.len(),
         )
     }
 }
@@ -99,6 +167,8 @@ impl Default for Config {
             locale: Locale::En,
             watch: true,
             power_confirm: true,
+            colors: Palette::default(),
+            modules: Part::defaults(),
         }
     }
 }
@@ -339,9 +409,80 @@ fn run(path: &Path, module: &str) -> Result<Config, Error> {
                             confirm.ok_or_else(|| say("`power.confirm` is missing".to_owned()))?;
                     }
                 }
+                "colors" => {
+                    let value: Value = root.get("colors").catch(&ctx).map_err(failed)?;
+                    let value = value
+                        .as_object()
+                        .ok_or_else(|| say("`colors` is not an object of colors".to_owned()))?;
+                    for key in value.keys::<String>() {
+                        let key = key.catch(&ctx).map_err(failed)?;
+                        let word: Option<String> =
+                            value.get(key.as_str()).catch(&ctx).map_err(failed)?;
+                        let word = word
+                            .ok_or_else(|| say(format!("`colors.{key}` is missing")))?;
+                        let paint = |word: &str| {
+                            crate::ui::theme::color(word).ok_or_else(|| {
+                                say(format!(
+                                    "`colors.{key}` is {word:?}: #rgb, #rgba, #rrggbb or #rrggbbaa"
+                                ))
+                            })
+                        };
+                        match key.as_str() {
+                            "bar" => config.colors.bar = paint(&word)?,
+                            "surface" => config.colors.surface = paint(&word)?,
+                            "text" => config.colors.text = paint(&word)?,
+                            "muted" => config.colors.muted = paint(&word)?,
+                            "separator" => config.colors.separator = paint(&word)?,
+                            "hover" => config.colors.hover = paint(&word)?,
+                            "active" => config.colors.active = paint(&word)?,
+                            "selected" => config.colors.selected = paint(&word)?,
+                            "urgent" => config.colors.urgent = paint(&word)?,
+                            "focus" => config.colors.focus = paint(&word)?,
+                            "key" => config.colors.key = paint(&word)?,
+                            "key_action" => config.colors.key_action = paint(&word)?,
+                            "border" => config.colors.border = paint(&word)?,
+                            "critical" => config.colors.critical = paint(&word)?,
+                            "warning" => config.colors.warning = paint(&word)?,
+                            "charging" => config.colors.charging = paint(&word)?,
+                            _ => {
+                                return Err(say(format!(
+                                    "`colors.{key}` is not a setting (bar, surface, text, muted, separator, \
+                                     hover, active, selected, urgent, focus, key, key_action, border, \
+                                     critical, warning, charging)"
+                                )));
+                            }
+                        }
+                    }
+                }
+                "modules" => {
+                    let value: Value = root.get("modules").catch(&ctx).map_err(failed)?;
+                    let list = value
+                        .as_array()
+                        .ok_or_else(|| say("`modules` is a list of modules".to_owned()))?;
+                    let mut modules = Vec::new();
+                    for nth in 0..list.len() {
+                        let item: Value = list.get(nth).catch(&ctx).map_err(failed)?;
+                        let word: Option<String> = item
+                            .get::<String>()
+                            .ok()
+                            .filter(|word| !word.trim().is_empty());
+                        let module = word
+                            .as_deref()
+                            .and_then(Part::parse)
+                            .ok_or_else(|| {
+                                say(format!(
+                                    "`modules[{nth}]` is a module: workspaces, media, active_window, \
+                                     tray, battery, system, clock or keyboard"
+                                ))
+                            })?;
+                        modules.push(module);
+                    }
+                    config.modules = modules;
+                }
                 other => {
                     return Err(say(format!(
-                        "`{other}` is not a setting (position, locale, opacity, watch)"
+                        "`{other}` is not a setting (position, opacity, locale, watch, power, \
+                         colors, modules)"
                     )));
                 }
             }
@@ -416,6 +557,49 @@ mod tests {
         );
         let wrong = parse("export default { position: 4 };").unwrap_err();
         assert!(wrong.message.contains("`position` is 4"), "{wrong}");
+    }
+
+    #[test]
+    fn the_colors_name_their_roles() {
+        let config =
+            parse("export default { colors: { text: '#e6e6e6', bar: '#2b303ccc' } };").unwrap();
+        assert_eq!(
+            config.colors.text,
+            crate::ui::theme::color("#e6e6e6").unwrap()
+        );
+        let error = parse("export default { colors: { ink: 'red' } };").unwrap_err();
+        assert!(
+            error.message.contains("`colors.ink` is not a setting"),
+            "{error}"
+        );
+        let error = parse("export default { colors: { text: 'red' } };").unwrap_err();
+        assert!(
+            error.message.contains("`colors.text` is \"red\""),
+            "{error}"
+        );
+        let error = parse("export default { colors: 'red' };").unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("`colors` is not an object of colors"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_modules_list_what_the_strip_shows() {
+        let config = parse("export default { modules: ['workspaces', 'clock'] };").unwrap();
+        assert_eq!(config.modules, vec![Part::Workspaces, Part::Clock]);
+        let error = parse("export default { modules: ['fortune'] };").unwrap_err();
+        assert!(
+            error.message.contains("`modules[0]` is a module"),
+            "{error}"
+        );
+        let error = parse("export default { modules: 'clock' };").unwrap_err();
+        assert!(
+            error.message.contains("`modules` is a list of modules"),
+            "{error}"
+        );
     }
 
     #[test]

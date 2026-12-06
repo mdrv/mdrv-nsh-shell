@@ -2,7 +2,7 @@
 
 use nsh_core::prelude::*;
 
-use super::theme;
+use super::{theme, theme::Palette};
 
 /// The props of [`bar_button`].
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -19,6 +19,8 @@ pub(crate) struct BarButtonProps {
     pub(crate) vertical: Prop<bool>,
     /// What it is to screen readers, when its content is not enough.
     pub(crate) accessibility_label: Prop<Option<SharedString>>,
+    /// The palette the control paints itself by.
+    pub(crate) colors: Prop<Palette>,
     /// Its content.
     pub(crate) children: Children,
 }
@@ -44,6 +46,7 @@ pub(crate) fn BarButton(props: BarButtonProps, cx: Scope<BarButtonEvent>) -> imp
     // trigger needs too.
     let hovered = signal(false);
     let (wash, enter, leave) = (hovered, hovered, hovered);
+    let colors = props.colors.get();
     let button = nsh_base::button()
         .disabled(props.disabled)
         .selected(props.selected)
@@ -65,8 +68,8 @@ pub(crate) fn BarButton(props: BarButtonProps, cx: Scope<BarButtonEvent>) -> imp
         .gap(px(theme::GAP))
         .transition_colors()
         .duration(theme::motion::INSTANT.duration_ms)
-        .active(|s| s.bg(theme::colors::ACTIVE))
-        .focus_visible(|s| s.border_1().border_color(theme::colors::FOCUS))
+        .active(move |s| s.bg(colors.active))
+        .focus_visible(move |s| s.border_1().border_color(colors.focus))
         .disabled_style(|s| s.opacity(0.4))
         .bind_scale(&scale)
         .on_press(move || cx.emit(BarButtonEvent::Press))
@@ -86,7 +89,7 @@ pub(crate) fn BarButton(props: BarButtonProps, cx: Scope<BarButtonEvent>) -> imp
                 .rounded(px(theme::RADIUS))
                 .bg(move || {
                     if wash.get() {
-                        theme::colors::HOVER
+                        colors.hover
                     } else {
                         theme::colors::CLEAR
                     }

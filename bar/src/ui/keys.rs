@@ -2,7 +2,7 @@
 
 use nsh_core::prelude::*;
 
-use super::theme;
+use super::{theme, theme::Palette};
 
 /// The props of [`key_button`].
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -20,6 +20,8 @@ pub(crate) struct KeyButtonProps {
     pub(crate) lit: Prop<bool>,
     /// What it is to screen readers, when its label is a glyph.
     pub(crate) accessibility_label: Prop<Option<SharedString>>,
+    /// The palette the key paints itself by.
+    pub(crate) colors: Prop<Palette>,
 }
 
 /// What a [`key_button`] reports: the touch went down, and it went up.
@@ -46,6 +48,7 @@ pub(crate) fn KeyButton(props: KeyButtonProps, cx: Scope<KeyButtonEvent>) -> imp
     // own color underneath.
     let hovered = signal(false);
     let (wash, enter, leave) = (hovered, hovered, hovered);
+    let colors = props.colors.get();
     nsh_base::button()
         .accessibility_label(props.accessibility_label)
         .role(Some(AccessibilityRole::KeyboardKey))
@@ -58,14 +61,14 @@ pub(crate) fn KeyButton(props: KeyButtonProps, cx: Scope<KeyButtonEvent>) -> imp
         .items_center()
         .justify_center()
         .bg(move || match (lit.get(), action.get()) {
-            (true, _) => theme::colors::SELECTED,
-            (false, true) => theme::colors::KEY_ACTION,
-            (false, false) => theme::colors::KEY,
+            (true, _) => colors.selected,
+            (false, true) => colors.key_action,
+            _ => colors.key,
         })
         .transition_colors()
         .duration(theme::motion::INSTANT.duration_ms)
-        .active(|s| s.bg(theme::colors::ACTIVE))
-        .focus_visible(|s| s.border_1().border_color(theme::colors::FOCUS))
+        .active(move |s| s.bg(colors.active))
+        .focus_visible(move |s| s.border_1().border_color(colors.focus))
         .on_press_down(move || cx.emit(KeyButtonEvent::Down))
         .on_press_up(move || cx.emit(KeyButtonEvent::Up))
         .child(
@@ -78,7 +81,7 @@ pub(crate) fn KeyButton(props: KeyButtonProps, cx: Scope<KeyButtonEvent>) -> imp
                 .rounded(px(theme::RADIUS))
                 .bg(move || {
                     if wash.get() {
-                        theme::colors::HOVER
+                        colors.hover
                     } else {
                         theme::colors::CLEAR
                     }
@@ -91,7 +94,7 @@ pub(crate) fn KeyButton(props: KeyButtonProps, cx: Scope<KeyButtonEvent>) -> imp
                 .text_size(px(theme::osk::TEXT))
                 .font_weight(FontWeight::MEDIUM)
                 .number_of_lines(1)
-                .text_color(theme::colors::TEXT),
+                .text_color(colors.text),
         )
         .on_mouse_enter(move |_: &MouseEvent| enter.set(true))
         .on_mouse_leave(move |_: &MouseEvent| leave.set(false))

@@ -5,7 +5,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use super::theme;
+use super::{theme, theme::Palette};
 
 /// One line of the strip's text, in `color`.
 pub(crate) fn label(
@@ -40,22 +40,22 @@ pub(crate) fn icon(
 
 /// The bubble a hover reads: an icon-only button's name, as a
 /// tooltip's content (`.tooltip(ui::text::tip("Reboot"))`).
-pub(crate) fn tip(label: &'static str) -> AnyElement {
+pub(crate) fn tip(label: &'static str, colors: Palette) -> AnyElement {
     view()
         .flex_row()
         .items_center()
         .px(px(8.0))
         .py(px(4.0))
         .rounded(px(theme::RADIUS))
-        .bg(theme::colors::SURFACE)
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::colors::BORDER)
+        .border_color(colors.border)
         .child(
             text(label)
                 .font_family(theme::FONT)
                 .text_size(px(theme::TEXT))
                 .number_of_lines(1)
-                .text_color(theme::colors::TEXT),
+                .text_color(colors.text),
         )
         .into_element()
 }
@@ -101,7 +101,7 @@ pub(crate) fn centered_ellipsis(
 
 /// A hairline between groups: upright in the strip, flat in a strip along
 /// a vertical edge (`vertical`).
-pub(crate) fn separator(vertical: bool) -> AnyElement {
+pub(crate) fn separator(vertical: bool, colors: Palette) -> AnyElement {
     let (width, height) = if vertical {
         (theme::HEIGHT - 16.0, theme::SEPARATOR)
     } else {
@@ -110,6 +110,6 @@ pub(crate) fn separator(vertical: bool) -> AnyElement {
     view()
         .w(px(width))
         .h(px(height))
-        .bg(theme::colors::SEPARATOR)
+        .bg(colors.separator)
         .into_element()
 }

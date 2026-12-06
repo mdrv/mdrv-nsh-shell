@@ -27,56 +27,82 @@ use nsh_mpris::Mpris;
 use nsh_osk::Osk;
 use nsh_tray::Tray;
 use nsh_upower::Upower;
-
 use tray::{Menus, Open};
 
-use super::{shell::Side, ui};
+use super::{config::Part, shell::Side, ui};
+use crate::ui::theme::Palette;
 
-/// The strip's left end (its top, along a vertical edge): the workspaces
-/// of the bar's monitor, as the compositor reports them (nothing off
-/// Hyprland, or on a screen the compositor does not name), then the active
-/// player's track — which has no room along a vertical edge.
+/// The strip's left end (its top, along a vertical edge): the modules the
+/// settings list before the active window's title, in their order — the
+/// workspaces of the bar's monitor, then the active player's track. A
+/// module whose service is away, or that has no room along a vertical
+/// edge, is not shown; a separator stands between whatever two are.
 pub(crate) fn left(
+    parts: &[Part],
     hypr: Option<Hyprland>,
     monitor: Option<SharedString>,
     mpris: Option<Mpris>,
     vertical: bool,
     ws_showing: WsShowing,
     on_screen: usize,
+    palette: &Palette,
 ) -> AnyElement {
     let mut group = if vertical {
         view().flex_col().items_center().w_full()
     } else {
         view().flex_row().items_center().h_full()
     };
-    if let (Some(hypr), Some(monitor)) = (&hypr, &monitor) {
-        group = group.child(workspaces::workspaces(
-            hypr.clone(),
-            monitor.clone(),
-            vertical,
-            ws_showing,
-            on_screen,
-        ));
-    }
-    if let Some(mpris) = mpris.filter(|_| !vertical) {
-        group = group
-            .child(ui::text::separator(false))
-            .child(media::media(mpris));
+    let mut placed = 0;
+    for part in parts {
+        let shown = match part {
+            Part::Workspaces => match (&hypr, &monitor) {
+                (Some(hypr), Some(monitor)) => Some(workspaces::workspaces(
+                    hypr.clone(),
+                    monitor.clone(),
+                    vertical,
+                    ws_showing,
+                    on_screen,
+                    palette,
+                )),
+                _ => None,
+            },
+            Part::Media if !vertical => mpris.clone().map(|mpris| media::media(mpris, palette)),
+            // The title and what follows it belong to the other groups.
+            Part::ActiveWindow => break,
+            _ => None,
+        };
+        let Some(shown) = shown else { continue };
+        group = if placed == 0 {
+            group.child(shown)
+        } else {
+            group
+                .child(ui::text::separator(vertical, *palette))
+                .child(shown)
+        };
+        placed += 1;
     }
     group.into_element()
 }
 
 /// The active window's title, centered on the screen: along a horizontal
-/// edge only, as the title has no room along a vertical one.
-pub(crate) fn center(hypr: Option<Hyprland>, vertical: bool) -> Option<AnyElement> {
-    (!vertical).then(|| active_window::center(hypr))
+/// edge only, as the title has no room along a vertical one, and only
+/// when the settings list it.
+pub(crate) fn center(
+    parts: &[Part],
+    hypr: Option<Hyprland>,
+    vertical: bool,
+    palette: &Palette,
+) -> Option<AnyElement> {
+    (!vertical && parts.contains(&Part::ActiveWindow)).then(|| active_window::center(hypr, palette))
 }
 
-/// The strip's right end (its bottom, along a vertical edge): the tray's
-/// items, the battery, the clock, the keyboard, and the way to hide the
-/// strip. Hovering the clock shows the date (`on_screen` is this
-/// screen's index in `showing`'s pairs), pressing it the calendar.
+/// The strip's right end (its bottom, along a vertical edge): the modules
+/// the settings list after the active window's title, in their order,
+/// then the ways to the emoji, the controls and out of view. Hovering the
+/// clock shows the date (`on_screen` is this screen's index in
+/// `showing`'s pairs), pressing it the calendar.
 pub(crate) fn right(
+    parts: &[Part],
     hide: impl Fn() + 'static,
     upower: Option<Upower>,
     tray: Option<TrayPart>,
@@ -88,9 +114,11 @@ pub(crate) fn right(
     emoji: Signal<Option<usize>>,
     control: Signal<Option<usize>>,
     clock: ElementRef,
+    palette: &Palette,
 ) -> AnyElement {
     clock::right(
-        hide, upower, tray, osk, vertical, side, on_screen, showing, emoji, control, clock,
+        parts, hide, upower, tray, osk, vertical, side, on_screen, showing, emoji, control, clock,
+        palette,
     )
 }
 
@@ -115,8 +143,9 @@ pub(crate) fn menu_window(
     display: &nsh_core::desktop::Display,
     index: usize,
     side: Signal<Side>,
+    palette: &Palette,
 ) -> AnyElement {
-    tray::menu_window(tray, menus, display, index, side)
+    tray::menu_window(tray, menus, display, index, side, palette)
 }
 
 /// The clock's popup window of screen `index` (see [`clock::popup_window`]),
@@ -128,10 +157,28 @@ pub(crate) fn clock_popup_window(
     side: Signal<Side>,
     locale: Signal<crate::config::Locale>,
     clock: ElementRef,
+    palette: &Palette,
 ) -> Vec<AnyElement> {
     vec![
-        clock::preview_window(showing, display, index, side, locale, clock.clone()),
-        clock::calendar_window(showing, display, index, side, locale, signal(0), clock),
+        clock::preview_window(
+            showing,
+            display,
+            index,
+            side,
+            locale,
+            clock.clone(),
+            palette,
+        ),
+        clock::calendar_window(
+            showing,
+            display,
+            index,
+            side,
+            locale,
+            signal(0),
+            clock,
+            palette,
+        ),
     ]
 }
 
@@ -143,9 +190,10 @@ pub(crate) fn workspaces_popup_window(
     display: &nsh_core::desktop::Display,
     index: usize,
     side: Signal<Side>,
+    palette: &Palette,
 ) -> AnyElement {
     let hypr = hypr.expect("the workspace's card needs the compositor");
-    workspaces::popup_window(showing, hypr, display, index, side)
+    workspaces::popup_window(showing, hypr, display, index, side, palette)
 }
 
 /// The emoji picker's window over `display`: the app's button opens it,
@@ -159,9 +207,10 @@ pub(crate) fn emoji_picker_window(
     side: Signal<Side>,
     locale: Signal<crate::config::Locale>,
     recent: Signal<Vec<SharedString>>,
+    palette: &Palette,
 ) -> AnyElement {
     let osk = osk.expect("the emoji picker needs the keyboard");
-    emoji::picker_window(shown, osk, display, index, side, locale, recent)
+    emoji::picker_window(shown, osk, display, index, side, locale, recent, palette)
 }
 
 /// Opens the menu of the tray's first item that has one, on the first

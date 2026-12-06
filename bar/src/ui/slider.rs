@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, prelude::*};
 
-use super::theme;
+use super::theme::Palette;
 
 fn action(name: &str) -> AccessibilityActionDef {
     AccessibilityActionDef {
@@ -31,6 +31,7 @@ pub(crate) fn slider(
     label: Option<SharedString>,
     change: impl Fn(f32) + 'static,
     commit: impl Fn() + 'static,
+    colors: Palette,
 ) -> AnyElement {
     let rail = signal(Bounds::<Points>::default());
     let dragging = stored(false);
@@ -70,7 +71,7 @@ pub(crate) fn slider(
         .flex_1()
         .h(px(6.0))
         .rounded(px(3.0))
-        .bg(theme::colors::KEY)
+        .bg(colors.key)
         .relative()
         .on_layout(move |frame: &Bounds<Points>| rail.set(*frame))
         .child(
@@ -89,7 +90,7 @@ pub(crate) fn slider(
                     }
                 })
                 .rounded(px(3.0))
-                .bg(theme::colors::SELECTED),
+                .bg(colors.selected),
         )
         .child(
             // The thumb at the fraction, a circle over its place.
@@ -97,7 +98,7 @@ pub(crate) fn slider(
                 .absolute()
                 .size(px(14.0))
                 .rounded_full()
-                .bg(theme::colors::TEXT)
+                .bg(colors.text)
                 .style_with(move |s| {
                     let frame = rail.get();
                     let x = value.get() * frame.size.width.0;

@@ -1,8 +1,7 @@
 //! The workspaces of one monitor, in the compositor's order, with the
 //! selection settling on the current one.
 
-use std::time::Duration;
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 use nsh_core::{
     desktop::{Display, WindowKind},
@@ -11,8 +10,11 @@ use nsh_core::{
 };
 use nsh_hyprland::{Client, Hyprland, Workspace};
 
-use super::Side;
-use super::ui::{self, bar_button, theme};
+use super::{
+    Side,
+    ui::{self, bar_button, theme},
+};
+use crate::ui::theme::Palette;
 
 /// Which screen's workspace the pointer is over, or nothing: the
 /// signal behind the workspace's card.
@@ -44,7 +46,9 @@ pub(crate) fn workspaces(
     vertical: bool,
     showing: Showing,
     on_screen: usize,
+    palette: &Palette,
 ) -> AnyElement {
+    let colors = *palette;
     let mine = computed({
         let hypr = hypr.clone();
         let monitor = monitor.clone();
@@ -119,6 +123,7 @@ pub(crate) fn workspaces(
                 };
                 cell.child(
                     bar_button()
+                        .colors(colors)
                         .selected(is_selected)
                         .vertical(vertical)
                         .accessibility_label(name.clone())
@@ -144,11 +149,11 @@ pub(crate) fn workspaces(
                         })
                         .child(ui::text::label(name.clone(), move || {
                             if is_urgent.get() {
-                                theme::colors::URGENT
+                                colors.urgent
                             } else if is_selected.get() {
-                                theme::colors::TEXT
+                                colors.text
                             } else {
-                                theme::colors::MUTED
+                                colors.muted
                             }
                         })),
                 )
@@ -165,7 +170,7 @@ pub(crate) fn workspaces(
     let highlight = view()
         .absolute()
         .rounded(px(theme::RADIUS))
-        .bg(theme::colors::SELECTED)
+        .bg(colors.selected)
         .pointer_events(PointerEvents::None);
     let highlight = if vertical {
         highlight
@@ -196,7 +201,9 @@ pub(crate) fn popup_window(
     display: &Display,
     index: usize,
     side: Signal<Side>,
+    palette: &Palette,
 ) -> AnyElement {
+    let colors = *palette;
     let width = display.bounds.size.width.0;
     let height = display.bounds.size.height.0;
     let (opened, placed, placed_side) = (showing.clone(), showing, side);
@@ -261,11 +268,15 @@ pub(crate) fn popup_window(
                                         a.class.cmp(&b.class).then_with(|| a.title.cmp(&b.title))
                                     });
                                     mine.into_iter()
-                                        .map(|client| chip(hypr.clone(), client))
+                                        .map(|client| chip(hypr.clone(), client, colors))
                                         .collect::<Vec<_>>()
                                 });
-                                let card =
-                                    view().absolute().child(card(rows, id, placed_side.get()));
+                                let card = view().absolute().child(card(
+                                    rows,
+                                    id,
+                                    placed_side.get(),
+                                    colors,
+                                ));
                                 Some(match placed_side.get() {
                                     Side::Top => card.top(px(theme::HEIGHT)).left(px(INSET)),
                                     Side::Left => card.left(px(theme::HEIGHT)).top(px(INSET)),
@@ -284,7 +295,7 @@ pub(crate) fn popup_window(
 /// One window of the workspace: its app's icon, and a press that
 /// brings it to the front. The icon speaks alone — the row of them is
 /// the card's width — while a reader still hears the window's name.
-fn chip(hypr: Hyprland, client: &Client) -> nsh_core::element::AnyElement {
+fn chip(hypr: Hyprland, client: &Client, colors: Palette) -> nsh_core::element::AnyElement {
     let title = if client.title.is_empty() {
         client.class.clone()
     } else {
@@ -295,7 +306,7 @@ fn chip(hypr: Hyprland, client: &Client) -> nsh_core::element::AnyElement {
         .p(px(6.0))
         .rounded(px(theme::RADIUS))
         .label(title)
-        .child(client_icon(client))
+        .child(client_icon(client, colors))
         .on_press(move || {
             let hypr = chip_hypr.clone();
             let address = address.clone();
@@ -313,7 +324,7 @@ fn chip(hypr: Hyprland, client: &Client) -> nsh_core::element::AnyElement {
 
 /// The client's app icon from the icon theme, by its class, or its
 /// first letter where the theme has nothing.
-fn client_icon(client: &Client) -> nsh_core::element::AnyElement {
+fn client_icon(client: &Client, colors: Palette) -> nsh_core::element::AnyElement {
     let size = nsh_core::geometry::size(px(ICON), px(ICON));
     // The image element rasters bitmaps, so an svg theme icon counts
     // as none and the initial stands in for it.
@@ -339,7 +350,7 @@ fn client_icon(client: &Client) -> nsh_core::element::AnyElement {
         .flex_row()
         .items_center()
         .justify_center()
-        .child(ui::text::label(initial, theme::colors::MUTED))
+        .child(ui::text::label(initial, colors.muted))
         .into_element()
 }
 
@@ -349,6 +360,7 @@ fn card(
     rows: Vec<nsh_core::element::AnyElement>,
     id: i64,
     _side: Side,
+    colors: Palette,
 ) -> nsh_core::element::AnyElement {
     let mut card = view()
         .flex_row()
@@ -356,14 +368,14 @@ fn card(
         .gap(px(theme::GAP))
         .p(px(10.0))
         .rounded(px(theme::RADIUS))
-        .bg(theme::colors::SURFACE)
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::colors::BORDER)
+        .border_color(colors.border)
         .shadow_2xl();
     if rows.is_empty() {
         card = card.child(ui::text::label(
             format!("workspace {id} has no windows"),
-            theme::colors::MUTED,
+            colors.muted,
         ));
     } else {
         card = card.children(rows);
@@ -373,8 +385,9 @@ fn card(
 
 #[cfg(test)]
 mod tests {
-    use super::mine;
     use nsh_hyprland::Workspace;
+
+    use super::mine;
 
     /// The compositor's answer, as its JSON says it.
     fn all() -> Vec<Workspace> {

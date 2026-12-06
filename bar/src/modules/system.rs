@@ -6,6 +6,7 @@ use std::time::Duration;
 use nsh_core::{element::AnyElement, prelude::*};
 
 use super::ui::{self, theme};
+use crate::ui::theme::Palette;
 
 /// How often the use is read again.
 const REFRESH: Duration = Duration::from_secs(2);
@@ -123,18 +124,18 @@ fn ratio(used: f64, total: f64) -> f64 {
 }
 
 /// The machine's memory in the strip.
-pub(crate) fn memory(vertical: bool) -> AnyElement {
+pub(crate) fn memory(vertical: bool, palette: &Palette) -> AnyElement {
     let used = signal(memory_percent().unwrap_or(0.0));
     set_interval(REFRESH, move || {
         if let Some(value) = memory_percent() {
             used.set(value);
         }
     });
-    use_item(MEMORY, "Memory", used, vertical)
+    use_item(MEMORY, "Memory", used, vertical, palette)
 }
 
 /// The graphics memory in the strip, when a card reports any.
-pub(crate) fn graphics(vertical: bool) -> Option<AnyElement> {
+pub(crate) fn graphics(vertical: bool, palette: &Palette) -> Option<AnyElement> {
     let reader = graphics_reader()?;
     let used = signal(reader.percent().unwrap_or(0.0));
     set_interval(REFRESH, move || {
@@ -142,7 +143,7 @@ pub(crate) fn graphics(vertical: bool) -> Option<AnyElement> {
             used.set(value);
         }
     });
-    Some(use_item(CHIP, "Graphics memory", used, vertical))
+    Some(use_item(CHIP, "Graphics memory", used, vertical, palette))
 }
 
 /// One reading in the strip: the glyph and the percent along a
@@ -153,14 +154,16 @@ fn use_item(
     what: &'static str,
     used: Signal<f64>,
     vertical: bool,
+    palette: &Palette,
 ) -> AnyElement {
+    let colors = *palette;
     dynamic(move || {
         let value = used.get();
         let percent = value.round() as u32;
         let color = if value >= FULL {
-            theme::colors::CRITICAL
+            colors.critical
         } else {
-            theme::colors::TEXT
+            colors.text
         };
         let content = if vertical {
             format!("{percent}%")

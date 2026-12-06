@@ -4,6 +4,7 @@ use nsh_core::{element::AnyElement, prelude::*};
 use nsh_mpris::{Mpris, Playback};
 
 use super::ui::{self, bar_button, theme};
+use crate::ui::theme::Palette;
 
 /// How wide the track's line grows before it is cut, as the QuickShell
 /// bar's did.
@@ -16,8 +17,9 @@ const PAUSE: &str = "\u{f04c}";
 
 /// The media button: the active player's track when it has one, and
 /// nothing when no player is on the bus or the track has no name.
-pub(crate) fn media(mpris: Mpris) -> AnyElement {
+pub(crate) fn media(mpris: Mpris, palette: &Palette) -> AnyElement {
     let active = mpris.active_player();
+    let colors = *palette;
     dynamic(move || {
         let player = active.get()?;
         let track = SharedString::from(player.track_label()?);
@@ -27,6 +29,7 @@ pub(crate) fn media(mpris: Mpris) -> AnyElement {
         let toggle = mpris.clone();
         Some(
             bar_button()
+                .colors(colors)
                 .accessibility_label(SharedString::from(says))
                 .on_press(move || {
                     let toggle = toggle.clone();
@@ -39,13 +42,13 @@ pub(crate) fn media(mpris: Mpris) -> AnyElement {
                 })
                 .child(ui::text::label(
                     if playing { PLAY } else { PAUSE },
-                    theme::colors::TEXT,
+                    colors.text,
                 ))
                 .child(
                     view()
                         .ml(px(theme::GAP))
                         .max_w(px(TRACK_WIDTH))
-                        .child(ui::text::ellipsis(track, theme::colors::TEXT)),
+                        .child(ui::text::ellipsis(track, colors.text)),
                 ),
         )
     })
@@ -54,8 +57,10 @@ pub(crate) fn media(mpris: Mpris) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::OnceLock;
-    use std::time::{Duration, Instant};
+    use std::{
+        sync::OnceLock,
+        time::{Duration, Instant},
+    };
 
     use nsh_testing::Headless;
 
@@ -67,7 +72,7 @@ mod tests {
     #[component]
     fn Probe() -> impl IntoElement {
         let mpris = Mpris::to(ADDRESS.get().unwrap()).unwrap();
-        view().flex().child(media(mpris))
+        view().flex().child(media(mpris, &Palette::default()))
     }
 
     #[test]

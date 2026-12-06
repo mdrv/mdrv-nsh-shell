@@ -1,6 +1,8 @@
 //! The emoji picker: a layer window over the strip with a tab per group
 //! of the emoji and that group's grid; a pick types what it chose.
 
+use std::path::PathBuf;
+
 use nsh_base::{EmojiEntry, EmojiGroupId, EmojiPickerEvent, EmojiSkinTone, emoji_picker, tooltip};
 use nsh_core::{
     desktop::{Display, WindowKind},
@@ -9,13 +11,11 @@ use nsh_core::{
 };
 use nsh_osk::Osk;
 
-use std::path::PathBuf;
-
 use super::{
     Side,
     ui::{self, bar_button, theme},
 };
-use crate::config::Locale;
+use crate::{config::Locale, ui::theme::Palette};
 
 /// How far the panel keeps from the screen's end.
 const INSET: f32 = 80.0;
@@ -115,13 +115,20 @@ const TABS: [(EmojiGroupId, &str); 10] = [
 
 /// The strip's emoji button: a press opens the picker over this screen,
 /// another closes it.
-pub(crate) fn toggle(shown: Signal<Option<usize>>, vertical: bool, on_screen: usize) -> AnyElement {
+pub(crate) fn toggle(
+    shown: Signal<Option<usize>>,
+    vertical: bool,
+    on_screen: usize,
+    palette: &Palette,
+) -> AnyElement {
     let open = shown;
+    let colors = *palette;
     bar_button()
+        .colors(colors)
         .vertical(vertical)
         .selected(move || open.get() == Some(on_screen))
         .accessibility_label("Emoji")
-        .tooltip(tooltip().child(ui::text::tip("Emoji")))
+        .tooltip(tooltip().child(ui::text::tip("Emoji", colors)))
         .on_press(move || {
             if open.get() == Some(on_screen) {
                 open.set(None);
@@ -129,7 +136,7 @@ pub(crate) fn toggle(shown: Signal<Option<usize>>, vertical: bool, on_screen: us
                 open.set(Some(on_screen));
             }
         })
-        .child(ui::text::icon(EMOJI, theme::colors::TEXT))
+        .child(ui::text::icon(EMOJI, palette.text))
         .into_element()
 }
 
@@ -145,8 +152,10 @@ pub(crate) fn picker_window(
     side: Signal<Side>,
     locale: Signal<Locale>,
     recent: Signal<Vec<SharedString>>,
+    palette: &Palette,
 ) -> AnyElement {
     let opened = shown;
+    let colors = *palette;
     let width = display.bounds.size.width.0;
     let height = display.bounds.size.height.0;
     window_el()
@@ -156,7 +165,17 @@ pub(crate) fn picker_window(
         .default_size(size(px(width), px(height)))
         .attributes(crate::modules::tray::menu_layer())
         .open(move || opened.get() == Some(index))
-        .content(move || panel(shown, osk.clone(), side.get(), locale.get(), recent, index))
+        .content(move || {
+            panel(
+                shown,
+                osk.clone(),
+                side.get(),
+                locale.get(),
+                recent,
+                index,
+                colors,
+            )
+        })
         .into_element()
 }
 
@@ -169,6 +188,7 @@ fn panel(
     locale: Locale,
     recent: Signal<Vec<SharedString>>,
     index: usize,
+    colors: Palette,
 ) -> impl IntoElement {
     let close = shown;
     let mut card = view()
@@ -178,11 +198,11 @@ fn panel(
         .flex_col()
         .p(px(PADDING))
         .rounded(px(theme::RADIUS))
-        .bg(theme::colors::SURFACE)
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::colors::BORDER)
+        .border_color(colors.border)
         .shadow_2xl()
-        .child(picker(osk, locale, recent));
+        .child(picker(osk, locale, recent, colors));
     card = match side {
         Side::Top => card.top(px(theme::HEIGHT)).right(px(INSET)),
         Side::Left => card.left(px(theme::HEIGHT)).bottom(px(INSET)),
@@ -209,7 +229,7 @@ fn panel(
                     view()
                         .w_full()
                         .h_full()
-                        .bg(theme::bar(0.02))
+                        .bg(colors.painted(0.02))
                         .on_press(move || close.set(None)),
                 )
                 .child(card)
@@ -227,6 +247,8 @@ fn panel(
 struct EmojiCellProps {
     /// What the cell shows.
     emoji: Prop<SharedString>,
+    /// The palette the cell washes itself with.
+    colors: Prop<Palette>,
 }
 
 /// One cell of the picker's grid: the emoji at 30 and the pointer's
@@ -237,6 +259,7 @@ struct EmojiCellProps {
 fn EmojiCell(props: EmojiCellProps) -> impl IntoElement {
     let hovered = signal(false);
     let (wash, enter, leave) = (hovered, hovered, hovered);
+    let colors = props.colors.get();
     view()
         .w_full()
         .h_full()
@@ -246,7 +269,7 @@ fn EmojiCell(props: EmojiCellProps) -> impl IntoElement {
         .rounded(px(theme::RADIUS))
         .bg(move || {
             if wash.get() {
-                theme::colors::HOVER
+                colors.hover
             } else {
                 theme::colors::CLEAR
             }
@@ -257,7 +280,12 @@ fn EmojiCell(props: EmojiCellProps) -> impl IntoElement {
         .into_element()
 }
 
-fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl IntoElement {
+fn picker(
+    osk: Osk,
+    locale: Locale,
+    recent: Signal<Vec<SharedString>>,
+    colors: Palette,
+) -> impl IntoElement {
     let group: Signal<EmojiGroupId> = signal(EmojiGroupId::SmileysEmotion);
     let (wire, recents) = (osk, recent);
     let names = tab_names(locale);
@@ -270,7 +298,7 @@ fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl I
         .children(
             TABS.iter()
                 .zip(names)
-                .map(|((id, icon), name)| tab(*id, icon, name, group)),
+                .map(|((id, icon), name)| tab(*id, icon, name, group, colors)),
         );
     emoji_picker()
         .recent(move || recents.get())
@@ -279,7 +307,9 @@ fn picker(osk: Osk, locale: Locale, recent: Signal<Vec<SharedString>>) -> impl I
         .searchable(false)
         .groups(move || Some(vec![group.get()]))
         .item_class("size-12")
-        .render_item(|entry: &EmojiEntry| emoji_cell().emoji(entry.emoji.clone()))
+        .render_item(move |entry: &EmojiEntry| {
+            emoji_cell().emoji(entry.emoji.clone()).colors(colors)
+        })
         .empty(text(if matches!(locale, Locale::Id) {
             "Emoji yang Anda pilih muncul di sini."
         } else {
@@ -344,6 +374,7 @@ fn tab(
     icon: &'static str,
     name: &'static str,
     chosen: Signal<EmojiGroupId>,
+    colors: Palette,
 ) -> AnyElement {
     let pressed = chosen;
     view()
@@ -355,12 +386,12 @@ fn tab(
         .rounded(px(theme::RADIUS))
         .bg(move || {
             if chosen.get() == id {
-                theme::colors::ACTIVE
+                colors.active
             } else {
-                theme::bar(0.0)
+                theme::colors::CLEAR
             }
         })
-        .hover(|style| style.bg(theme::colors::HOVER))
+        .hover(|style| style.bg(colors.hover))
         .label(name)
         .on_press(move || pressed.set(id))
         .child(text(SharedString::from(icon)).text_size(px(TAB_ICON)))
@@ -369,9 +400,12 @@ fn tab(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
+    use nsh_base::EmojiGroupId;
     use nsh_core::{desktop::Display, prelude::*};
     use nsh_osk::testing::{Recording, over};
     use nsh_testing::{Headless, windowed_root};
@@ -379,8 +413,7 @@ mod tests {
     use super::{
         HEIGHT, Side, TABS, WIDTH, picker, picker_window, recent_load_at, recent_save_at, tab_names,
     };
-    use crate::config::Locale;
-    use nsh_base::EmojiGroupId;
+    use crate::{config::Locale, ui::theme::Palette};
 
     /// The picker, as the bar composes it, in the card's box: the
     /// grid's emptiness on the device must repro here, headless.
@@ -392,6 +425,7 @@ mod tests {
             osk,
             crate::config::Locale::En,
             recent,
+            Palette::default(),
         ))
     }
 
@@ -418,7 +452,16 @@ mod tests {
             Size::new(px(1920.0), px(1080.0)),
         );
         let display = Display::new(nsh_core::desktop::DisplayId(0), full, full, true);
-        picker_window(shown, osk, &display, 0, side, locale, recent)
+        picker_window(
+            shown,
+            osk,
+            &display,
+            0,
+            side,
+            locale,
+            recent,
+            &Palette::default(),
+        )
     }
 
     #[test]
@@ -448,7 +491,16 @@ mod tests {
             Size::new(px(1920.0), px(1080.0)),
         );
         let display = Display::new(nsh_core::desktop::DisplayId(0), full, full, true);
-        picker_window(shown, osk, &display, 0, side, locale, recent)
+        picker_window(
+            shown,
+            osk,
+            &display,
+            0,
+            side,
+            locale,
+            recent,
+            &Palette::default(),
+        )
     }
 
     #[test]

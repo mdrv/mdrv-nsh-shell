@@ -12,8 +12,7 @@ use nsh_core::{
 };
 
 use super::Side;
-use crate::ui::text as ui_text;
-use crate::ui::{bar_button, slider, theme};
+use crate::ui::{bar_button, slider, text as ui_text, theme, theme::Palette};
 
 /// The card's width, roomy enough for a sink's words and its slider.
 const WIDTH: f32 = 340.0;
@@ -30,13 +29,20 @@ const POWER: &str = "\u{f011}";
 
 /// The strip's control button: a press opens the card over this screen,
 /// another closes it.
-pub(crate) fn toggle(shown: Signal<Option<usize>>, vertical: bool, on_screen: usize) -> AnyElement {
+pub(crate) fn toggle(
+    shown: Signal<Option<usize>>,
+    vertical: bool,
+    on_screen: usize,
+    palette: &Palette,
+) -> AnyElement {
     let open = shown;
+    let colors = *palette;
     bar_button()
+        .colors(colors)
         .vertical(vertical)
         .selected(move || open.get() == Some(on_screen))
         .accessibility_label("Controls")
-        .tooltip(tooltip().child(ui_text::tip("Controls")))
+        .tooltip(tooltip().child(ui_text::tip("Controls", colors)))
         .on_press(move || {
             if open.get() == Some(on_screen) {
                 open.set(None);
@@ -44,7 +50,7 @@ pub(crate) fn toggle(shown: Signal<Option<usize>>, vertical: bool, on_screen: us
                 open.set(Some(on_screen));
             }
         })
-        .child(ui_text::icon(GEAR, theme::colors::TEXT))
+        .child(ui_text::icon(GEAR, colors.text))
         .into_element()
 }
 
@@ -57,8 +63,10 @@ pub(crate) fn window(
     index: usize,
     side: Signal<Side>,
     confirm: Signal<bool>,
+    palette: &Palette,
 ) -> AnyElement {
     let opened = shown;
+    let colors = *palette;
     let width = display.bounds.size.width.0;
     let height = display.bounds.size.height.0;
     window_el()
@@ -68,7 +76,7 @@ pub(crate) fn window(
         .default_size(size(px(width), px(height)))
         .attributes(crate::modules::menu_layer())
         .open(move || opened.get() == Some(index))
-        .content(move || panel(shown, audio.clone(), side.get(), index, confirm))
+        .content(move || panel(shown, audio.clone(), side.get(), index, confirm, colors))
         .into_element()
 }
 
@@ -80,6 +88,7 @@ fn panel(
     side: Side,
     index: usize,
     confirm: Signal<bool>,
+    colors: Palette,
 ) -> impl IntoElement {
     // The power word waiting for its confirmation, shared by the row's
     // buttons and the confirm card over them.
@@ -117,9 +126,9 @@ fn panel(
         .p(px(PAD))
         .gap(px(theme::GAP))
         .rounded(px(theme::RADIUS))
-        .bg(theme::colors::SURFACE)
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::colors::BORDER)
+        .border_color(colors.border)
         .shadow_2xl()
         .child(
             // The brightness: a row of sun and slider and share.
@@ -127,13 +136,14 @@ fn panel(
                 .flex_row()
                 .items_center()
                 .gap(px(theme::GAP))
-                .child(ui_text::icon(SUN, theme::colors::MUTED))
+                .child(ui_text::icon(SUN, colors.muted))
                 .child(slider(
                     value,
                     None,
                     Some("Brightness".into()),
                     change,
                     || {},
+                    colors,
                 ))
                 .child(
                     text(move || format!("{}%", (value.get() * 100.0) as u32))
@@ -141,14 +151,17 @@ fn panel(
                         .text_size(px(theme::TEXT))
                         .number_of_lines(1)
                         .tabular_nums()
-                        .text_color(theme::colors::MUTED),
+                        .text_color(colors.muted),
                 ),
         );
     if let Some(audio) = audio {
-        card = card.child(rule()).child(sinks(audio)).child(rule());
+        card = card
+            .child(rule(colors))
+            .child(sinks(audio, colors))
+            .child(rule(colors));
     }
-    card = card.child(power(&armed, confirm));
-    card = card.child(confirms(&armed));
+    card = card.child(power(&armed, confirm, colors));
+    card = card.child(confirms(&armed, colors));
     let mut placed = card;
     placed = match side {
         Side::Top => placed.top(px(theme::HEIGHT)).right(px(theme::INSET)),
@@ -176,7 +189,7 @@ fn panel(
                     view()
                         .w_full()
                         .h_full()
-                        .bg(theme::bar(0.02))
+                        .bg(colors.painted(0.02))
                         .on_press(move || close.set(None)),
                 )
                 .child(card)
@@ -186,24 +199,24 @@ fn panel(
 }
 
 /// A hairline between the card's sections.
-fn rule() -> AnyElement {
+fn rule(colors: Palette) -> AnyElement {
     view()
         .w_full()
         .h(px(theme::SEPARATOR))
-        .bg(theme::colors::SEPARATOR)
+        .bg(colors.separator)
         .into_element()
 }
 
 /// The machine's sinks: a row per way out, its words a press away from
 /// being the default, its volume a slider, its mute a button.
-fn sinks(audio: Audio) -> AnyElement {
+fn sinks(audio: Audio, colors: Palette) -> AnyElement {
     dynamic(move || {
         let audio = audio.clone();
         let list = audio.sinks().get();
         let rows = view().flex_col().gap(px(theme::GAP));
         let mut rows = rows;
         for sink in &list.list {
-            rows = rows.children(sink_row(&audio, sink.clone()));
+            rows = rows.children(sink_row(&audio, sink.clone(), colors));
         }
         rows.into_element()
     })
@@ -211,7 +224,7 @@ fn sinks(audio: Audio) -> AnyElement {
 
 /// One sink's row: the words (a press makes it the default), then its
 /// slider and its mute.
-fn sink_row(audio: &Audio, sink: nsh_audio::Sink) -> Vec<AnyElement> {
+fn sink_row(audio: &Audio, sink: nsh_audio::Sink, colors: Palette) -> Vec<AnyElement> {
     let audio = audio.clone();
     // The volume a hand moves, following what the daemon says when it
     // is not being moved.
@@ -237,9 +250,9 @@ fn sink_row(audio: &Audio, sink: nsh_audio::Sink) -> Vec<AnyElement> {
     let words_audio = audio.clone();
     let words_name = sink.name.clone();
     let tone = if sink.default {
-        theme::colors::TEXT
+        colors.text
     } else {
-        theme::colors::MUTED
+        colors.muted
     };
     let mute_audio = audio.clone();
     let mute_name = sink.name.clone();
@@ -249,7 +262,7 @@ fn sink_row(audio: &Audio, sink: nsh_audio::Sink) -> Vec<AnyElement> {
             .flex_row()
             .items_center()
             .gap(px(theme::GAP))
-            .child(ui_text::icon(glyph, theme::colors::MUTED))
+            .child(ui_text::icon(glyph, colors.muted))
             .child(
                 view()
                     .flex_1()
@@ -262,19 +275,20 @@ fn sink_row(audio: &Audio, sink: nsh_audio::Sink) -> Vec<AnyElement> {
                     .font_family(theme::FONT)
                     .text_size(px(theme::TEXT))
                     .number_of_lines(1)
-                    .text_color(theme::colors::MUTED)
+                    .text_color(colors.muted)
             }))
             .into_element(),
         view()
             .flex_row()
             .items_center()
             .gap(px(theme::GAP))
-            .child(slider(value, Some(truth), None, change, || {}))
+            .child(slider(value, Some(truth), None, change, || {}, colors))
             .child(
                 bar_button()
+                    .colors(colors)
                     .accessibility_label(if mute { "Unmute" } else { "Mute" })
                     .on_press(move || mute_audio.set_mute(&mute_name, !mute))
-                    .child(ui_text::icon(glyph, theme::colors::MUTED)),
+                    .child(ui_text::icon(glyph, colors.muted)),
             )
             .into_element(),
     ]
@@ -283,7 +297,11 @@ fn sink_row(audio: &Audio, sink: nsh_audio::Sink) -> Vec<AnyElement> {
 /// The machine's power: each button arms its word (the settings ask for
 /// it; the confirm card takes the ask from there), or answers at once
 /// when the settings say the card stays away.
-fn power(armed: &Signal<Option<&'static str>>, confirm: Signal<bool>) -> AnyElement {
+fn power(
+    armed: &Signal<Option<&'static str>>,
+    confirm: Signal<bool>,
+    colors: Palette,
+) -> AnyElement {
     let armed = armed.clone();
     let act = move |word: &'static str| {
         if !confirm.get_untracked() {
@@ -308,6 +326,7 @@ fn power(armed: &Signal<Option<&'static str>>, confirm: Signal<bool>) -> AnyElem
         "suspend",
         "Suspend",
         &armed,
+        colors,
         act.clone(),
     ))
     .child(power_button(
@@ -315,9 +334,17 @@ fn power(armed: &Signal<Option<&'static str>>, confirm: Signal<bool>) -> AnyElem
         "reboot",
         "Reboot",
         &armed,
+        colors,
         act.clone(),
     ))
-    .child(power_button(POWER, "poweroff", "Power off", &armed, act))
+    .child(power_button(
+        POWER,
+        "poweroff",
+        "Power off",
+        &armed,
+        colors,
+        act,
+    ))
     .into_element()
 }
 
@@ -327,6 +354,7 @@ fn power_button(
     word: &'static str,
     label: &'static str,
     armed: &Signal<Option<&'static str>>,
+    colors: Palette,
     act: impl Fn(&'static str) + Clone + 'static,
 ) -> AnyElement {
     let armed = armed.clone();
@@ -334,11 +362,12 @@ fn power_button(
     let act = act.clone();
     let arm = move || act(word);
     bar_button()
+        .colors(colors)
         .selected(is_armed)
         .accessibility_label(label)
-        .tooltip(tooltip().child(ui_text::tip(label)))
+        .tooltip(tooltip().child(ui_text::tip(label, colors)))
         .on_press(arm)
-        .child(ui_text::icon(glyph, theme::colors::TEXT))
+        .child(ui_text::icon(glyph, colors.text))
         .into_element()
 }
 
@@ -354,7 +383,7 @@ fn words(word: &'static str) -> (&'static str, &'static str) {
 
 /// The confirm card a waiting ask lays over the card's rows: the
 /// question, and the two answers — take it back, or go through with it.
-fn confirms(armed: &Signal<Option<&'static str>>) -> AnyElement {
+fn confirms(armed: &Signal<Option<&'static str>>, colors: Palette) -> AnyElement {
     let armed = armed.clone();
     let take_back = move || armed.set(None);
     let armed_go = armed.clone();
@@ -373,7 +402,7 @@ fn confirms(armed: &Signal<Option<&'static str>>) -> AnyElement {
         .bottom(px(0.0))
         .left(px(0.0))
         .rounded(px(theme::RADIUS))
-        .bg(theme::colors::SURFACE)
+        .bg(colors.surface)
         .flex_col()
         .items_center()
         .justify_center()
@@ -384,7 +413,7 @@ fn confirms(armed: &Signal<Option<&'static str>>) -> AnyElement {
                 .font_family(theme::FONT)
                 .text_size(px(theme::TEXT))
                 .number_of_lines(1)
-                .text_color(theme::colors::TEXT),
+                .text_color(colors.text),
         )
         .child(
             view()
@@ -394,9 +423,10 @@ fn confirms(armed: &Signal<Option<&'static str>>) -> AnyElement {
                 .gap(px(theme::GAP))
                 .child(
                     bar_button()
+                        .colors(colors)
                         .accessibility_label("Cancel")
                         .on_press(take_back)
-                        .child(ui_text::label("Cancel", theme::colors::TEXT)),
+                        .child(ui_text::label("Cancel", colors.text)),
                 )
                 .child(
                     bar_button()
@@ -413,7 +443,7 @@ fn confirms(armed: &Signal<Option<&'static str>>) -> AnyElement {
                                     words(armed_go_label.get_untracked().unwrap_or("")).1,
                                 )
                             },
-                            theme::colors::TEXT,
+                            colors.text,
                         )),
                 ),
         )

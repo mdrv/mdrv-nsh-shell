@@ -8,6 +8,7 @@ use nsh_core::{
 use nsh_upower::Upower;
 
 use super::ui::{self, theme};
+use crate::ui::theme::Palette;
 
 /// Nerd Font glyphs: a battery as full as its quarters, and the bolt of
 /// a charge.
@@ -21,8 +22,9 @@ const BOLT: &str = "\u{f0e7}";
 /// The battery, in the strip: nothing until UPower has a battery to
 /// show (a desktop has none). Along a vertical edge it is the glyph alone,
 /// as the numbers have no room.
-pub(crate) fn battery(upower: Upower, vertical: bool) -> AnyElement {
+pub(crate) fn battery(upower: Upower, vertical: bool, palette: &Palette) -> AnyElement {
     let battery = upower.battery();
+    let colors = *palette;
     dynamic(move || {
         let device = battery.get()?;
         if device.percent <= 0.0 {
@@ -30,13 +32,13 @@ pub(crate) fn battery(upower: Upower, vertical: bool) -> AnyElement {
         }
         let charging = device.charging().unwrap_or(false);
         let color = if device.is_critical() {
-            theme::colors::CRITICAL
+            colors.critical
         } else if device.is_warning() {
-            theme::colors::WARNING
+            colors.warning
         } else if charging {
-            theme::colors::CHARGING
+            colors.charging
         } else {
-            theme::colors::TEXT
+            colors.text
         };
         let icon = icon(device.percent, charging);
         let content = if vertical {
@@ -93,8 +95,7 @@ fn hours(left: std::time::Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::OnceLock;
-    use std::time::Duration;
+    use std::{sync::OnceLock, time::Duration};
 
     use nsh_testing::Headless;
 
@@ -106,7 +107,9 @@ mod tests {
     #[component]
     fn Probe() -> impl IntoElement {
         let upower = Upower::to(ADDRESS.get().unwrap()).unwrap();
-        view().h(px(theme::HEIGHT)).child(battery(upower, false))
+        view()
+            .h(px(crate::ui::theme::HEIGHT))
+            .child(battery(upower, false, &Palette::default()))
     }
 
     #[test]

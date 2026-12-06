@@ -1,13 +1,15 @@
 //! The tray: a button per item in the strip, and an item's menu in a
 //! window of its own above the strip.
 
-use nsh_core::desktop::{Display, WindowAnchor, WindowAttributes, WindowKind, WindowLevel};
-use nsh_core::prelude::*;
+use nsh_core::{
+    desktop::{Display, WindowAnchor, WindowAttributes, WindowKind, WindowLevel},
+    prelude::*,
+};
 use nsh_tray::{Entry, IconSource, Toggle, Tray, TrayItem};
 
 use crate::{
     shell::Side,
-    ui::{self, bar_button, theme},
+    ui::{self, bar_button, theme, theme::Palette},
 };
 
 /// An icon in the strip, in points.
@@ -48,8 +50,10 @@ pub(crate) fn tray(
     display: usize,
     width: f32,
     vertical: bool,
+    palette: &Palette,
 ) -> AnyElement {
     let items = tray.items();
+    let colors = *palette;
     let strip = if vertical {
         view().flex_col().items_center().w_full()
     } else {
@@ -60,7 +64,7 @@ pub(crate) fn tray(
             let items: Vec<_> = items
                 .get()
                 .into_iter()
-                .map(|item| item_button(&tray, item, menus, display, width, vertical))
+                .map(|item| item_button(&tray, item, menus, display, width, vertical, colors))
                 .collect();
             let group = if vertical {
                 view().flex_col().items_center().w_full()
@@ -83,9 +87,10 @@ fn item_button(
     display: usize,
     width: f32,
     vertical: bool,
+    colors: Palette,
 ) -> AnyElement {
     let label = item.title.clone().unwrap_or_else(|| item.id.clone());
-    let shown = icon(&item);
+    let shown = icon(&item, colors);
     let at = signal(0.0_f32);
     let (noted, tapped, placed) = (at, at, at);
     let (context_tray, context_item) = (tray.clone(), item.clone());
@@ -120,6 +125,7 @@ fn item_button(
         })
         .child(
             bar_button()
+                .colors(colors)
                 .accessibility_label(label)
                 .on_press(move || {
                     if press_item.item_is_menu {
@@ -169,7 +175,7 @@ pub(crate) fn open_menu(
 
 /// The item's icon: its pixels, a theme's file, or its initial when it
 /// has neither.
-fn icon(item: &TrayItem) -> AnyElement {
+fn icon(item: &TrayItem, colors: Palette) -> AnyElement {
     let size = nsh_core::geometry::size(px(ICON), px(ICON));
     match &item.icon {
         IconSource::Pixels(icon) => image(
@@ -193,7 +199,7 @@ fn icon(item: &TrayItem) -> AnyElement {
                 .next()
                 .map(|c| c.to_uppercase().to_string())
                 .unwrap_or_default();
-            ui::text::label(initial, theme::colors::TEXT).into_element()
+            ui::text::label(initial, colors.text).into_element()
         }
     }
 }
@@ -212,7 +218,9 @@ pub(crate) fn menu_window(
     display: &Display,
     index: usize,
     side: Signal<Side>,
+    palette: &Palette,
 ) -> AnyElement {
+    let colors = *palette;
     let width = display.bounds.size.width.0;
     let height = display.bounds.size.height.0;
     let (opened, placed) = (menus, menus);
@@ -238,7 +246,7 @@ pub(crate) fn menu_window(
                 )
                 .child(dynamic(move || {
                     let x = placed.get().map(|open| open.x).unwrap_or(0.0);
-                    let panel = view().absolute().child(panel(&items_tray, menus));
+                    let panel = view().absolute().child(panel(&items_tray, menus, colors));
                     Some(match side.get() {
                         Side::Top => panel.top(px(theme::HEIGHT)).left(px(x)),
                         Side::Right => panel.bottom(px(theme::HEIGHT)).right(px(theme::HEIGHT)),
@@ -251,7 +259,7 @@ pub(crate) fn menu_window(
 
 /// The menu's panel: the rows of the open menu, in the order its item
 /// gave them, and nothing while no menu is open.
-pub(crate) fn panel(tray: &Tray, menus: Menus) -> AnyElement {
+pub(crate) fn panel(tray: &Tray, menus: Menus, colors: Palette) -> AnyElement {
     let items_tray = tray.clone();
     let listed = menus;
     let rows_menus = menus;
@@ -268,7 +276,7 @@ pub(crate) fn panel(tray: &Tray, menus: Menus) -> AnyElement {
             let rows: Vec<AnyElement> = menu
                 .entries
                 .iter()
-                .map(|entry| row(&address, &path, entry, &items_tray, rows_menus))
+                .map(|entry| row(&address, &path, entry, &items_tray, rows_menus, colors))
                 .collect();
             Some(
                 view()
@@ -276,9 +284,9 @@ pub(crate) fn panel(tray: &Tray, menus: Menus) -> AnyElement {
                     .flex_col()
                     .p(px(MENU_PADDING))
                     .rounded(px(theme::RADIUS))
-                    .bg(theme::colors::SURFACE)
+                    .bg(colors.surface)
                     .border_1()
-                    .border_color(theme::colors::BORDER)
+                    .border_color(colors.border)
                     .shadow_lg()
                     .children(rows),
             )
@@ -297,7 +305,14 @@ pub(crate) fn menu_layer() -> WindowAttributes {
 /// A row of the menu: nothing for a hidden one, a hairline for a
 /// separator, a line with its mark (and its children under it)
 /// otherwise. A press tells the item, then closes the menu.
-fn row(address: &str, path: &str, entry: &Entry, tray: &Tray, menus: Menus) -> AnyElement {
+fn row(
+    address: &str,
+    path: &str,
+    entry: &Entry,
+    tray: &Tray,
+    menus: Menus,
+    colors: Palette,
+) -> AnyElement {
     if entry.hidden {
         return view().into_element();
     }
@@ -305,7 +320,7 @@ fn row(address: &str, path: &str, entry: &Entry, tray: &Tray, menus: Menus) -> A
         return view()
             .h(px(theme::SEPARATOR))
             .my(px(4.0))
-            .bg(theme::colors::SEPARATOR)
+            .bg(colors.separator)
             .into_element();
     }
     let entry = entry.clone();
@@ -317,7 +332,7 @@ fn row(address: &str, path: &str, entry: &Entry, tray: &Tray, menus: Menus) -> A
     let children: Vec<AnyElement> = entry
         .children
         .iter()
-        .map(|child| row(address, path, child, tray, menus))
+        .map(|child| row(address, path, child, tray, menus, colors))
         .collect();
     let (tray, address, path) = (tray.clone(), address.to_owned(), path.to_owned());
     view()
@@ -332,10 +347,10 @@ fn row(address: &str, path: &str, entry: &Entry, tray: &Tray, menus: Menus) -> A
                 .flex_row()
                 .items_center()
                 .opacity(if entry.disabled { 0.4 } else { 1.0 })
-                .hover(|s| s.bg(theme::colors::HOVER))
+                .hover(|s| s.bg(colors.hover))
                 // A menu row moves with the keys: its focus must show,
                 // as the bar's buttons' does.
-                .focus_visible(|s| s.border_1().border_color(theme::colors::FOCUS))
+                .focus_visible(|s| s.border_1().border_color(colors.focus))
                 .on_press(move || {
                     if entry.disabled {
                         return;
@@ -343,14 +358,14 @@ fn row(address: &str, path: &str, entry: &Entry, tray: &Tray, menus: Menus) -> A
                     tray.menu_event(&address, &path, entry.id);
                     menus.set(None);
                 })
-                .child(ui::text::label(mark, theme::colors::MUTED))
+                .child(ui::text::label(mark, colors.muted))
                 .child(view().w(px(theme::GAP)))
                 .child(view().flex_1().min_w(px(0.0)).child(ui::text::ellipsis(
                     entry.label.clone().unwrap_or_default(),
-                    theme::colors::TEXT,
+                    colors.text,
                 )))
                 .when(!entry.children.is_empty(), |line| {
-                    line.child(ui::text::label(ARROW, theme::colors::MUTED))
+                    line.child(ui::text::label(ARROW, colors.muted))
                 }),
         )
         .when(!children.is_empty(), |column| {
@@ -378,8 +393,8 @@ mod tests {
         let opener = menus;
         view()
             .flex_col()
-            .child(tray(row_tray, menus, 0, 1000.0, false))
-            .child(panel(&panel_tray, menus))
+            .child(tray(row_tray, menus, 0, 1000.0, false, &Palette::default()))
+            .child(panel(&panel_tray, menus, Palette::default()))
             .child(view().child(text("Show")).on_press(move || {
                 let item = open_tray.items().get().into_iter().next().expect("an item");
                 open_menu(&open_tray, &item, opener, 0, 1000.0, 500.0);

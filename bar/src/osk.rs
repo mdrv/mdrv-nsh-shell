@@ -13,8 +13,10 @@ use nsh_core::{
 };
 use nsh_osk::{Action, Key, Kind, Layout, Mod, Osk, Output, Page};
 
-use crate::shell::Side;
-use crate::ui::{key_button, theme};
+use crate::{
+    shell::Side,
+    ui::{key_button, theme, theme::Palette},
+};
 
 /// A flick the date key answers with its format: past this far along an
 /// axis (right the short day, up the long one), in points.
@@ -36,6 +38,7 @@ pub(crate) fn window(
     locale: Signal<crate::config::Locale>,
     flick: Signal<bool>,
     date_ref: ElementRef,
+    colors: Palette,
 ) -> AnyElement {
     let (opened, laid) = (osk.clone(), osk.clone());
     let width = display.bounds.size.width.0;
@@ -47,7 +50,7 @@ pub(crate) fn window(
         .default_size(size(px(width), px(height)))
         .attributes(move || layer(strip.get(), bar.get()))
         .open(move || opened.shown().get())
-        .content(move || surface(laid.clone(), flick, date_ref, opacity, locale))
+        .content(move || surface(laid.clone(), flick, date_ref, opacity, locale, colors))
         .into_element()
 }
 
@@ -62,7 +65,9 @@ pub(crate) fn windows(
     bar: Signal<Side>,
     opacity: Signal<f32>,
     locale: Signal<crate::config::Locale>,
+    palette: &Palette,
 ) -> Vec<AnyElement> {
+    let colors = *palette;
     let flick = signal(false);
     // The date key's element, which its formats anchor to.
     let date_ref = element_ref();
@@ -72,9 +77,11 @@ pub(crate) fn windows(
     let fmt_locale = locale.clone();
     vec![
         window(
-            kb_osk, display, index, strip, bar, opacity, locale, kb_flick, kb_date,
+            kb_osk, display, index, strip, bar, opacity, locale, kb_flick, kb_date, colors,
         ),
-        formats_window(fmt_osk, display, index, fmt_flick, fmt_locale, fmt_date),
+        formats_window(
+            fmt_osk, display, index, fmt_flick, fmt_locale, fmt_date, colors,
+        ),
     ]
 }
 
@@ -93,6 +100,7 @@ pub(crate) fn formats_window(
     flick: Signal<bool>,
     locale: Signal<crate::config::Locale>,
     date_ref: ElementRef,
+    colors: Palette,
 ) -> AnyElement {
     let (width, height) = (display.bounds.size.width.0, display.bounds.size.height.0);
     let (open_osk, cards_osk, cards_flick, cards_locale, cards_date) =
@@ -117,6 +125,7 @@ pub(crate) fn formats_window(
                     cards_flick,
                     cards_locale,
                     cards_date.clone(),
+                    colors,
                 ))
             })
         })
@@ -133,6 +142,7 @@ fn formats_root(
     flick: Signal<bool>,
     locale: Signal<crate::config::Locale>,
     date_ref: ElementRef,
+    colors: Palette,
 ) -> AnyElement {
     let scrim = flick.clone();
     view()
@@ -142,10 +152,10 @@ fn formats_root(
             view()
                 .w_full()
                 .h_full()
-                .bg(theme::bar(0.02))
+                .bg(colors.painted(0.02))
                 .on_press(move || scrim.set(false)),
         )
-        .child(date_formats(osk, flick, locale, date_ref))
+        .child(date_formats(osk, flick, locale, date_ref, colors))
         .into_element()
 }
 
@@ -190,13 +200,14 @@ pub(crate) fn surface(
     date_ref: ElementRef,
     opacity: Signal<f32>,
     locale: Signal<crate::config::Locale>,
+    colors: Palette,
 ) -> impl IntoElement {
     view()
         .w_full()
         .relative()
         .flex_col()
         .justify_end()
-        .bg(move || theme::surface(opacity.get()))
+        .bg(move || colors.flooded(opacity.get()))
         .p(px(theme::osk::GAP))
         .gap(px(theme::osk::GAP))
         .select_none()
@@ -209,8 +220,9 @@ pub(crate) fn surface(
                 .items_stretch()
                 .gap(px(theme::osk::GAP))
                 .children(
-                    rows.iter()
-                        .map(|row| row_of(row, mods, &osk, page, &flick, &locale, &date_ref)),
+                    rows.iter().map(|row| {
+                        row_of(row, mods, &osk, page, &flick, &locale, &date_ref, colors)
+                    }),
                 )
         }))
 }
@@ -225,6 +237,7 @@ fn date_formats(
     flick: Signal<bool>,
     locale: Signal<crate::config::Locale>,
     date_ref: ElementRef,
+    colors: Palette,
 ) -> AnyElement {
     let (short_osk, long_osk) = (osk.clone(), osk.clone());
     let (short_close, long_close) = (flick.clone(), flick.clone());
@@ -234,12 +247,14 @@ fn date_formats(
             format_card(
                 short_ref,
                 Placement::Right,
-                short_date(short_osk, short_close),
+                short_date(short_osk, short_close, colors),
+                colors,
             ),
             format_card(
                 long_ref,
                 Placement::Top,
-                long_date(long_osk, locale, long_close),
+                long_date(long_osk, locale, long_close, colors),
+                colors,
             ),
         ])
         .into_element()
@@ -247,7 +262,12 @@ fn date_formats(
 
 /// One format's card: an overlay anchored to the date key, centered on it
 /// along the placement, kept a gap away.
-fn format_card(anchor: ElementRef, placement: Placement, child: AnyElement) -> AnyElement {
+fn format_card(
+    anchor: ElementRef,
+    placement: Placement,
+    child: AnyElement,
+    colors: Palette,
+) -> AnyElement {
     overlay()
         .anchor_content(&anchor)
         .placement(placement)
@@ -258,9 +278,9 @@ fn format_card(anchor: ElementRef, placement: Placement, child: AnyElement) -> A
                 .flex_row()
                 .p(px(theme::osk::GAP))
                 .rounded(px(theme::RADIUS))
-                .bg(theme::colors::SURFACE)
+                .bg(colors.surface)
                 .border_1()
-                .border_color(theme::colors::BORDER)
+                .border_color(colors.border)
                 .shadow_2xl()
                 .child(child),
         )
@@ -282,22 +302,29 @@ fn long_said(now: chrono::DateTime<chrono::Local>, locale: crate::config::Locale
 }
 
 /// The day as `2026-12-03`.
-fn short_date(osk: Osk, flick: Signal<bool>) -> AnyElement {
+fn short_date(osk: Osk, flick: Signal<bool>, colors: Palette) -> AnyElement {
     date_key(
         osk,
         move |now: chrono::DateTime<chrono::Local>| short_said(now),
         flick,
         "the day, as 2026-12-03",
+        colors,
     )
 }
 
 /// The day as the locale says it: `3 Desember 2026`, `December 3, 2026`.
-fn long_date(osk: Osk, locale: Signal<crate::config::Locale>, flick: Signal<bool>) -> AnyElement {
+fn long_date(
+    osk: Osk,
+    locale: Signal<crate::config::Locale>,
+    flick: Signal<bool>,
+    colors: Palette,
+) -> AnyElement {
     date_key(
         osk,
         move |now| long_said(now, locale.get()),
         flick,
         "the day, said in full",
+        colors,
     )
 }
 
@@ -307,11 +334,13 @@ fn date_key(
     said: impl Fn(chrono::DateTime<chrono::Local>) -> String + Clone + 'static,
     flick: Signal<bool>,
     accessibility: &'static str,
+    colors: Palette,
 ) -> AnyElement {
     let label: SharedString = said(chrono::Local::now()).into();
     key_button()
         .label(label)
         .units(3.0)
+        .colors(colors)
         .accessibility_label(Some(accessibility.into()))
         .on_down(move || {
             osk.type_text(&said(chrono::Local::now()));
@@ -330,6 +359,7 @@ fn row_of(
     flick: &Signal<bool>,
     locale: &Signal<crate::config::Locale>,
     date_ref: &ElementRef,
+    colors: Palette,
 ) -> AnyElement {
     view()
         .flex_row()
@@ -337,7 +367,7 @@ fn row_of(
         .gap(px(theme::osk::GAP))
         .children(
             row.iter()
-                .map(|key| key_of(key, mods, osk, page, flick, locale, date_ref)),
+                .map(|key| key_of(key, mods, osk, page, flick, locale, date_ref, colors)),
         )
         .into_element()
 }
@@ -354,6 +384,7 @@ fn key_of(
     flick: &Signal<bool>,
     locale: &Signal<crate::config::Locale>,
     date_ref: &ElementRef,
+    colors: Palette,
 ) -> AnyElement {
     if key.output == Output::None {
         return view()
@@ -376,6 +407,7 @@ fn key_of(
     let button = key_button()
         .label(label(key, mods & osk.mask(Mod::Shift) != 0))
         .units(units)
+        .colors(colors)
         .action(key.kind == Kind::Action)
         .lit(lit)
         .accessibility_label(named);
@@ -468,17 +500,22 @@ fn named(output: Output) -> Option<SharedString> {
 
 #[cfg(all(test, feature = "testing"))]
 mod tests {
-    use std::collections::HashMap;
-    use std::sync::{Arc, LazyLock, Mutex};
-    use std::time::Duration;
+    use std::{
+        collections::HashMap,
+        sync::{Arc, LazyLock, Mutex},
+        time::Duration,
+    };
 
     use nsh_core::{element::AnyElement, prelude::*};
-    use nsh_osk::testing::{Recording, over};
-    use nsh_osk::{Event, Keymap, Layout, Mod, Output};
+    use nsh_osk::{
+        Event, Keymap, Layout, Mod, Output,
+        testing::{Recording, over},
+    };
     use nsh_testing::{DragOptions, Headless, windowed_root_with};
 
     use super::{formats_root, short_said, surface};
     use crate::modules::keyboard;
+    use crate::ui::theme::Palette;
 
     const WAIT: Duration = Duration::from_secs(10);
 
@@ -519,12 +556,21 @@ mod tests {
         );
         view()
             .flex_col()
-            .child(keyboard::toggle(osk, false))
+            .child(keyboard::toggle(osk, false, &Palette::default()))
             .child(dynamic(move || {
                 let osk = keys.clone();
                 osk.shown()
                     .get()
-                    .then(|| surface(osk, flick.clone(), date_ref.clone(), opacity, locale))
+                    .then(|| {
+                        surface(
+                            osk,
+                            flick.clone(),
+                            date_ref.clone(),
+                            opacity,
+                            locale,
+                            Palette::default(),
+                        )
+                    })
                     .map(|keys| keys.into_element())
                     .unwrap_or_else(|| view().into_element()) as AnyElement
             }))
@@ -534,7 +580,13 @@ mod tests {
                 cards_flick
                     .get()
                     .then(|| {
-                        formats_root(&cards_osk, cards_flick, cards_locale, cards_date.clone())
+                        formats_root(
+                            &cards_osk,
+                            cards_flick,
+                            cards_locale,
+                            cards_date.clone(),
+                            Palette::default(),
+                        )
                     })
                     .unwrap_or_else(|| view().into_element()) as AnyElement
             }))
