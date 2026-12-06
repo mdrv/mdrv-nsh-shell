@@ -140,7 +140,14 @@ command — written in the file, or a function of them the box asks at
 every open, the settings computing but never reaching out; a `list`
 menu runs its command on every open (three seconds to answer), reads
 `label<TAB>payload<TAB>preview` lines, and its `run` template's
-`{label}` and `{payload}` are quoted whole, one shell word each; the
+`{label}` and `{payload}` are quoted whole, one shell word each — or
+a `run`, any of the keys beyond Enter's own, may instead be a function
+of the row's words, `({ label, payload, shown }) => …`, called when
+the key is pressed with the file read again first: `shown` is the
+row's third field, or the payload's when it names none, and each word
+arrives quoted whole. What the function throws, or anything it
+answers that is not a line, leaves the box open and the reason in the
+log. The third field — the
 third field, when there, is the picture the preview window shows — a
 thumbnail, when the payload is too big to load whole. Beyond Enter a
 listed row takes `ctrl_run`, `shift_run`, `alt_run` and `tab_run`, a

@@ -24,6 +24,16 @@ pub(crate) enum Deed {
     Focus(String),
     /// Runs the line through the shell.
     Shell(String),
+    /// Runs the menu's `run` function at the pick: the settings are
+    /// read again and the function called with the row's words. The
+    /// menu's name says whose `run` it is, the key which line asked.
+    Computed {
+        menu: String,
+        key: Key,
+        label: String,
+        payload: String,
+        shown: Option<String>,
+    },
     /// Makes the source of that name the active one (the switcher's rows).
     Switch(String),
     /// Nothing: a row that only speaks — a list still being made, or one
@@ -179,16 +189,23 @@ pub(crate) trait Source {
     /// Does what the picked `deed` says; `false` when it could not,
     /// and the box stays.
     fn pick(&self, deed: &Deed, config: &Config) -> bool {
-        match deed {
-            Deed::App(entry) => crate::apps::run(entry, &config.terminal)
-                .inspect_err(|e| log::error!("running {}: {e}", entry.name))
-                .is_ok(),
-            Deed::Shell(line) => crate::apps::shell(line)
-                .inspect_err(|e| log::error!("running `{line}`: {e}"))
-                .is_ok(),
-            // Never listed for it: a source with other deeds picks its own.
-            _ => false,
-        }
+        pick_deed(deed, config)
+    }
+}
+
+/// What a deed says, for the sources that carry no deeds of their own:
+/// [`Deed::Computed`] is a menu's listed row's, and the menu's source
+/// picks that itself.
+pub(crate) fn pick_deed(deed: &Deed, config: &Config) -> bool {
+    match deed {
+        Deed::App(entry) => crate::apps::run(entry, &config.terminal)
+            .inspect_err(|e| log::error!("running {}: {e}", entry.name))
+            .is_ok(),
+        Deed::Shell(line) => crate::apps::shell(line)
+            .inspect_err(|e| log::error!("running `{line}`: {e}"))
+            .is_ok(),
+        // Never listed for it: a source with other deeds picks its own.
+        _ => false,
     }
 }
 

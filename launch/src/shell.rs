@@ -388,7 +388,7 @@ pub(crate) fn accept_with(state: State, rows: Memo<Vec<Row>>, key: Key) {
     match &deed {
         Deed::Switch(name) => enter(&state, name),
         Deed::None => {}
-        Deed::App(_) | Deed::Shell(_) | Deed::Focus(_) => {
+        Deed::App(_) | Deed::Shell(_) | Deed::Focus(_) | Deed::Computed { .. } => {
             let Some(source) = state
                 .sources
                 .get_untracked()

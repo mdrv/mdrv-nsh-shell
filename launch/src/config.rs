@@ -51,7 +51,9 @@
 //!                              // a line — the third field, a thumbnail,
 //!                              // is what the preview shows
 //!       preview: true,         // its payload shows as a picture
-//!       run: "hypr-wp {payload}", // {label} and {payload}: one quoted word each
+//!       run: ({ payload }) => `hypr-wp ${payload}`, // the row's words,
+//!         quoted whole — or a template, "hypr-wp {payload}", same
+//!         meaning; a function is read again at the pick
 //!       tab_run: "wl-copy {payload}", // keys beyond Enter: ctrl_run,
 //!                                    // shift_run, alt_run, tab_run
 //!       keep_open: ["tab"],    // keys that run and leave the box open
@@ -90,7 +92,7 @@ use nsh_core::{Color, element::rgba};
 use rquickjs::{CatchResultExt, CaughtError, Context, Module, Runtime, Value};
 
 use crate::{
-    menus::{Menu, MenuRows, Written},
+    menus::{Menu, MenuRows, Run, Written},
     source::Key,
 };
 
@@ -699,6 +701,101 @@ where
     })
 }
 
+/// The one alternate `run` a test compares, if the menu carries one.
+#[cfg(test)]
+fn menu_alt(menu: &Menu) -> Option<(Key, Run)> {
+    let (key, run) = menu.alt_runs.first()?;
+    Some((*key, run.clone()))
+}
+
+/// What one `run` of a menu is: the word a template stands in, or the
+/// function the pick calls with the row's words.
+fn run_of<'js>(value: &Value<'js>, key: &str, say: &dyn Fn(String) -> Error) -> Result<Run, Error> {
+    if value.as_function().is_some() {
+        return Ok(Run::Computed);
+    }
+    let line: Option<String> = value.get().ok().flatten();
+    let line = line.filter(|line| !line.trim().is_empty()).ok_or_else(|| {
+        say(format!(
+            "`{key}` is the line a listed row runs, or a function of the row's words"
+        ))
+    })?;
+    Ok(Run::Template(line))
+}
+
+/// The line the menu `name`'s `run` function makes for a listed row's
+/// words: the file is read again — the function answers with what the
+/// settings say now — and called with `label`, `payload` and `shown`,
+/// each quoted whole as the shell needs. `shown` is the row's third
+/// field, or the payload's when it names none.
+pub(crate) fn call_run(
+    menu: &str,
+    label: &str,
+    payload: &str,
+    shown: Option<&str>,
+) -> Result<String, Error> {
+    let path = path().ok_or_else(|| Error {
+        message: "the settings' directory is not known".to_owned(),
+    })?;
+    let source = std::fs::read_to_string(&path).map_err(|e| Error {
+        message: format!("{}: {e}", path.display()),
+    })?;
+    let module = compile(&path, &source)?;
+    let say = |message: String| Error {
+        message: format!("{}: {message}", path.display()),
+    };
+    with_export(&path, &module, |ctx, root| {
+        run_line(ctx, root, menu, label, payload, shown, &say)
+    })
+}
+
+/// The menu `name`'s `run` function, called with the row's words: what
+/// it returns is the line the shell runs. The row's words each arrive
+/// quoted whole, and an answer that is not a line is refused.
+#[allow(clippy::too_many_arguments)]
+fn run_line<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    root: &rquickjs::Object<'js>,
+    name: &str,
+    label: &str,
+    payload: &str,
+    shown: Option<&str>,
+    say: &dyn Fn(String) -> Error,
+) -> Result<String, Error> {
+    let menus: Value = root.get("menus").catch(ctx).map_err(|e| say(describe(e)))?;
+    let menus = menus
+        .as_object()
+        .ok_or_else(|| say("`menus` is not an object of menus".to_owned()))?;
+    let menu: Value = menus.get(name).catch(ctx).map_err(|e| say(describe(e)))?;
+    let menu = menu
+        .as_object()
+        .ok_or_else(|| say(format!("`menus.{name}` is not an object")))?;
+    let run: Value = menu.get("run").catch(ctx).map_err(|e| say(describe(e)))?;
+    let function = run.as_function().ok_or_else(|| {
+        say(format!(
+            "`menus.{name}.run` is not a function at the pick: the settings changed shape"
+        ))
+    })?;
+    let row = rquickjs::Object::new(ctx.clone()).map_err(|e| say(format!("{e}")))?;
+    row.set("label", crate::menus::quoted(label))
+        .map_err(|e| say(format!("{e}")))?;
+    row.set("payload", crate::menus::quoted(payload))
+        .map_err(|e| say(format!("{e}")))?;
+    row.set("shown", crate::menus::quoted(shown.unwrap_or(payload)))
+        .map_err(|e| say(format!("{e}")))?;
+    let answer: Value = function
+        .call((row,))
+        .catch(ctx)
+        .map_err(|e| say(format!("`menus.{name}.run` said: {}", describe(e))))?;
+    let line: String = answer
+        .get()
+        .map_err(|_| say(format!("`menus.{name}.run` is not a line for the shell")))?;
+    if line.trim().is_empty() {
+        return Err(say(format!("`menus.{name}.run` is empty: no line to run")));
+    }
+    Ok(line)
+}
+
 /// The rows the menu `name`'s `rows` function computes: the function is
 /// called with nothing, and its array is read as rows.
 fn rows_of<'js>(
@@ -882,13 +979,12 @@ fn menu<'js>(
                 )?)
             }
             "run" => {
-                menu.run = Some(a_word(
-                    ctx,
-                    object,
-                    "run",
-                    &format!("menus.{name}.run"),
-                    say,
-                )?)
+                let value: Option<Value<'js>> =
+                    object.get("run").catch(ctx).map_err(|e| say(describe(e)))?;
+                if let Some(value) = value {
+                    let what = run_of(&value, &format!("menus.{name}.run"), say)?;
+                    menu.run = Some(what);
+                }
             }
             "ctrl_run" | "shift_run" | "alt_run" | "tab_run" => {
                 let value: Option<Value<'js>> = object
@@ -896,19 +992,14 @@ fn menu<'js>(
                     .catch(ctx)
                     .map_err(|e| say(describe(e)))?;
                 if let Some(value) = value {
-                    let line = value
-                        .get::<Option<String>>()
-                        .ok()
-                        .flatten()
-                        .filter(|line| !line.trim().is_empty())
-                        .ok_or_else(|| say(format!("`menus.{name}.{setting}` is not a word")))?;
+                    let what = run_of(&value, &format!("menus.{name}.{setting}"), say)?;
                     let key = match setting.as_str() {
                         "ctrl_run" => Key::ControlEnter,
                         "shift_run" => Key::ShiftEnter,
                         "alt_run" => Key::AltEnter,
                         _ => Key::Tab,
                     };
-                    menu.alt_runs.push((key, line));
+                    menu.alt_runs.push((key, what));
                 }
             }
             "keep_open" => menu.keep_open = a_keys(ctx, object, name, say)?,
@@ -940,8 +1031,12 @@ fn menu<'js>(
                 "`{key}` has `rows` and `list`: one of the two"
             )));
         }
-        (MenuRows::Written(rows), Some(_), Some(run)) if rows.is_empty() => {
-            if let Some(unclosed) = unclosed(run) {
+        (MenuRows::Written(rows), Some(_), run @ Some(_)) if rows.is_empty() => {
+            // Only a template can misspell a placeholder; a function
+            // is called at the pick, and its faults are said there.
+            if let Some(Run::Template(run)) = run
+                && let Some(unclosed) = unclosed(run)
+            {
                 return Err(say(format!(
                     "`{key}.run` has `{unclosed}` that no brace closes: the placeholders are {{label}} and {{payload}}"
                 )));
@@ -1264,8 +1359,16 @@ mod tests {
         assert_eq!(rows[1].run, "hyprctl dispatch exit");
         let wallpaper = &config.menus[1];
         assert_eq!(
-            (wallpaper.list.as_deref(), wallpaper.run.as_deref()),
-            (Some("ls-walls"), Some("hypr-wp {payload} -p"))
+            (
+                wallpaper.list.as_deref(),
+                wallpaper.run.as_ref(),
+                menu_alt(&config.menus[1]),
+            ),
+            (
+                Some("ls-walls"),
+                Some(&Run::Template("hypr-wp {payload} -p".to_owned())),
+                None,
+            )
         );
         assert!(matches!(wallpaper.rows, MenuRows::Written(ref rows) if rows.is_empty()));
         assert_eq!(config.menus[2].prompt(), "note:");
@@ -1475,8 +1578,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            config.menus[0].alt_runs,
-            vec![(Key::ControlEnter, "echo c {payload}".to_owned())]
+            menu_alt(&config.menus[0]),
+            Some((
+                Key::ControlEnter,
+                Run::Template("echo c {payload}".to_owned())
+            ))
         );
     }
 
@@ -1527,6 +1633,107 @@ mod tests {
         .message;
         assert!(
             message.contains("`menus.m.keep_open` is not a list of keys"),
+            "{message}"
+        );
+    }
+
+    fn run_line_of(
+        module: &str,
+        name: &str,
+        label: &str,
+        payload: &str,
+        shown: Option<&str>,
+    ) -> Result<String, Error> {
+        let say = |message: String| Error {
+            message: format!("config.ts: {message}"),
+        };
+        with_export(Path::new("config.ts"), module, |ctx, root| {
+            run_line(ctx, root, name, label, payload, shown, &say)
+        })
+    }
+
+    #[test]
+    fn a_run_may_be_a_function_of_the_row_s_words() {
+        let config = parse(
+            "export default { menus: { m: { list: \"ls\", run: (row) => \"x \" + row.payload } } }",
+        )
+        .unwrap();
+        assert!(matches!(config.menus[0].run, Some(Run::Computed)));
+        let config =
+            parse("export default { menus: { m: { list: \"ls\", run: \"x {payload}\" } } }")
+                .unwrap();
+        assert!(matches!(config.menus[0].run, Some(Run::Template(_))));
+    }
+
+    #[test]
+    fn a_run_function_answers_with_the_row_s_words_quoted() {
+        let module = compile(
+            Path::new("config.ts"),
+            "export default { menus: { m: { list: \"ls\", run: ({ label, payload, shown }) => label + \"|\" + payload + \"|\" + shown } } }",
+        )
+        .unwrap();
+        // The words arrive quoted whole, the label among them.
+        let line = run_line_of(&module, "m", "L", "/x/b/p c", None).unwrap();
+        assert_eq!(line, "'L'|'/x/b/p c'|'/x/b/p c'");
+        // A third field stands in for the payload's absence.
+        let line = run_line_of(&module, "m", "L", "/x/b/p", Some("/x/t/p.png")).unwrap();
+        assert_eq!(line, "'L'|'/x/b/p'|'/x/t/p.png'");
+    }
+
+    #[test]
+    fn a_run_function_s_faults_leave_a_clear_word() {
+        let module = compile(
+            Path::new("config.ts"),
+            "export default { menus: { m: { list: \"ls\", run: () => { throw new Error(\"gone\") } } } }",
+        )
+        .unwrap();
+        let message = run_line_of(&module, "m", "L", "P", None)
+            .unwrap_err()
+            .message;
+        assert!(message.contains("`menus.m.run` said"), "{message}");
+        assert!(message.contains("gone"), "{message}");
+        let module = compile(
+            Path::new("config.ts"),
+            "export default { menus: { m: { list: \"ls\", run: () => 5 } } }",
+        )
+        .unwrap();
+        let message = run_line_of(&module, "m", "L", "P", None)
+            .unwrap_err()
+            .message;
+        assert!(
+            message.contains("`menus.m.run` is not a line for the shell"),
+            "{message}"
+        );
+        let module = compile(
+            Path::new("config.ts"),
+            "export default { menus: { m: { list: \"ls\", run: () => \"\" } } }",
+        )
+        .unwrap();
+        let message = run_line_of(&module, "m", "L", "P", None)
+            .unwrap_err()
+            .message;
+        assert!(message.contains("`menus.m.run` is empty"), "{message}");
+    }
+
+    #[test]
+    fn a_run_that_is_neither_word_nor_function_is_refused() {
+        let message = parse("export default { menus: { m: { list: \"ls\", run: 5 } } }")
+            .unwrap_err()
+            .message;
+        assert!(
+            message.contains(
+                "`menus.m.run` is the line a listed row runs, or a function of the row's words"
+            ),
+            "{message}"
+        );
+        // A function of a `rows` menu carries nothing listed to run.
+        let message = parse(
+            "export default { menus: { m: { rows: [{ label: \"L\", run: \"r\" }], run: () => \"x\" } } }",
+        )
+        .unwrap_err()
+        .message;
+        assert!(
+            message.contains("`menus.m.run` is the line a listed row runs: `rows` carry their own"),
             "{message}"
         );
     }
@@ -1598,6 +1805,8 @@ mod tests {
             "shift?",
             "alt?",
             "tab?",
+            "payload:",
+            "shown:",
         ] {
             assert!(
                 schema.contains(word),

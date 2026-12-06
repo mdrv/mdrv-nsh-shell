@@ -103,18 +103,33 @@ interface MenuSettings {
    *  menu at every open (three seconds to answer). */
   list?: string;
   /** The line a listed row becomes: `{label}` and `{payload}` are
-   *  quoted whole, one shell word each. */
-  run?: string;
+   *  quoted whole, one shell word each — or a function of the row's
+   *  words, called when the key is pressed, the file read again
+   *  first. */
+  run?: string | ((row: ListedRow) => string);
   /** What a listed row becomes on Ctrl+Enter. */
-  ctrl_run?: string;
+  ctrl_run?: string | ((row: ListedRow) => string);
   /** What a listed row becomes on Shift+Enter. */
-  shift_run?: string;
+  shift_run?: string | ((row: ListedRow) => string);
   /** What a listed row becomes on Alt+Enter. */
-  alt_run?: string;
+  alt_run?: string | ((row: ListedRow) => string);
   /** What a listed row becomes on Tab. */
-  tab_run?: string;
+  tab_run?: string | ((row: ListedRow) => string);
   /** The keys whose lines leave the box open after they run. */
   keep_open?: KeyName[];
+}
+
+/** The words of a listed row, each quoted whole as the shell needs
+ *  them. */
+interface ListedRow {
+  /** The row's line in the list. */
+  label: string;
+  /** The row's second field: the path, the word — whatever the list
+   *  command meant by it. */
+  payload: string;
+  /** The row's third field, the picture the preview shows — or the
+   *  payload's, when the row names none. */
+  shown: string;
 }
 
 interface WrittenRow {

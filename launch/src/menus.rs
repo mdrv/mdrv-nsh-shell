@@ -18,6 +18,15 @@ use crate::{
     source::{Deed, Key, Preview, Row, Source, matching},
 };
 
+/// What a listed row's line is: a template with `{label}` and
+/// `{payload}` standing for the row's words, or a function of the
+/// settings, called with them at the pick.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Run {
+    Template(String),
+    Computed,
+}
+
 /// A menu of the settings.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Menu {
@@ -31,11 +40,12 @@ pub(crate) struct Menu {
     /// The command whose lines are the rows.
     pub(crate) list: Option<String>,
     /// The shell line a listed row runs, `{label}` and `{payload}`
-    /// standing for the row's.
-    pub(crate) run: Option<String>,
-    /// The shell lines a listed row runs for the keys beyond Enter,
-    /// `{label}` and `{payload}` standing for the row's.
-    pub(crate) alt_runs: Vec<(Key, String)>,
+    /// standing for the row's — or the function of the settings that
+    /// answers with it at the pick.
+    pub(crate) run: Option<Run>,
+    /// The lines a listed row runs for the keys beyond Enter, each a
+    /// template or a function like [`Menu::run`].
+    pub(crate) alt_runs: Vec<(Key, Run)>,
     /// The keys whose lines leave the box open after they run.
     pub(crate) keep_open: Vec<Key>,
     /// Whether the listed rows carry their payload as the picture the
@@ -143,8 +153,9 @@ impl Source for MenuSource {
                 .filter_map(|line| {
                     listed_row(
                         line,
-                        self.menu.run.as_deref().unwrap_or(""),
+                        self.menu.run.as_ref(),
                         &self.menu.alt_runs,
+                        &self.menu.name,
                         &self.menu.keep_open,
                         self.menu.preview,
                     )
@@ -157,6 +168,33 @@ impl Source for MenuSource {
 
     // A list is made on every open: whatever it lists is listed as it is
     // now (a wallpaper added since, a device gone).
+    /// A listed row's [`Deed::Computed`] is this menu's to pick: the
+    /// file is read again and the function called with the row's
+    /// words — what it says now, not what it said when the box
+    /// opened.
+    fn pick(&self, deed: &Deed, config: &Config) -> bool {
+        let Deed::Computed {
+            menu,
+            key,
+            label,
+            payload,
+            shown,
+        } = deed
+        else {
+            return crate::source::pick_deed(deed, config);
+        };
+        let line = match crate::config::call_run(menu, label, payload, shown.as_deref()) {
+            Ok(line) => line,
+            Err(e) => {
+                log::error!("the `run` of `{menu}` ({key:?}): {}", e.message);
+                return false;
+            }
+        };
+        crate::apps::shell(&line)
+            .inspect_err(|e| log::error!("running `{line}`: {e}"))
+            .is_ok()
+    }
+
     fn opened(&self) {
         // A computed menu's function runs as the box opens: the settings
         // are read and run again, a few ms of the engine on this thread,
@@ -216,8 +254,9 @@ fn compute(menu: &Menu) -> Result<Vec<Written>, String> {
 /// every hold.
 fn listed_row(
     line: &str,
-    run: &str,
-    alt_runs: &[(Key, String)],
+    run: Option<&Run>,
+    alt_runs: &[(Key, Run)],
+    menu: &str,
     keep_open: &[Key],
     preview: bool,
 ) -> Option<Row> {
@@ -230,15 +269,40 @@ fn listed_row(
         (Some(word), None, None) => (word, word, None),
         _ => return None,
     };
-    let mut row = Row::plain(label, Deed::Shell(fill(run, label, payload)));
+    let deed = row_deed(run, menu, Key::Enter, label, payload, shown);
+    let mut row = Row::plain(label, deed);
     for (key, alt) in alt_runs {
-        row = row.on(*key, Deed::Shell(fill(alt, label, payload)));
+        let deed = row_deed(Some(alt), menu, *key, label, payload, shown);
+        row = row.on(*key, deed);
     }
     let row = row.kept(keep_open);
     Some(match preview {
         true => row.with_preview(Preview::Image(shown.unwrap_or(payload).to_owned())),
         false => row,
     })
+}
+
+/// The deed a listed row carries for one key's `run`: the template
+/// filled with the row's words, or the ask that calls the settings'
+/// function at the pick.
+fn row_deed(
+    run: Option<&Run>,
+    menu: &str,
+    key: Key,
+    label: &str,
+    payload: &str,
+    shown: Option<&str>,
+) -> Deed {
+    match run {
+        Some(Run::Template(line)) => Deed::Shell(fill(line, label, payload)),
+        Some(Run::Computed) | None => Deed::Computed {
+            menu: menu.to_owned(),
+            key,
+            label: label.to_owned(),
+            payload: payload.to_owned(),
+            shown: shown.map(str::to_owned),
+        },
+    }
 }
 
 /// `run` with `{label}` and `{payload}` standing for the row's, each
@@ -265,7 +329,7 @@ pub(crate) fn fill(run: &str, label: &str, payload: &str) -> String {
 }
 
 /// `word` as one quoted shell word.
-fn quoted(word: &str) -> String {
+pub(crate) fn quoted(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 
@@ -337,8 +401,9 @@ mod tests {
     fn a_listed_line_is_a_label_and_a_payload() {
         let row = listed_row(
             "shore.jxl · mist\t/x/b/shore.jxl",
-            "hypr-wp {payload}",
+            Some(&Run::Template("hypr-wp {payload}".to_owned())),
             &[],
+            "wp",
             &[],
             false,
         )
@@ -349,8 +414,9 @@ mod tests {
         // No tab: the whole line is the payload, quoted.
         let row = listed_row(
             "/x/b/unsplash cPcc.avif",
-            "hypr-wp {payload}",
+            Some(&Run::Template("hypr-wp {payload}".to_owned())),
             &[],
+            "wp",
             &[],
             false,
         )
@@ -365,8 +431,9 @@ mod tests {
         // payload.
         let row = listed_row(
             "shore\t/x/w/shore.jxl\t/x/t/shore.png",
-            "hypr-wp {payload}",
+            Some(&Run::Template("hypr-wp {payload}".to_owned())),
             &[],
+            "wp",
             &[],
             true,
         )
@@ -379,17 +446,34 @@ mod tests {
         // A menu without previews carries none, third field or not.
         let row = listed_row(
             "shore\t/x/w/shore.jxl\t/x/t/shore.png",
-            "hypr-wp {payload}",
+            Some(&Run::Template("hypr-wp {payload}".to_owned())),
             &[],
+            "wp",
             &[],
             false,
         )
         .unwrap();
         assert_eq!(row.preview, None);
-        let row = listed_row("only a label\t", "echo {payload}", &[], &[], false).unwrap();
+        let row = listed_row(
+            "only a label\t",
+            Some(&Run::Template("echo {payload}".to_owned())),
+            &[],
+            "wp",
+            &[],
+            false,
+        )
+        .unwrap();
         assert_eq!(row.deed, Deed::Shell("echo 'only a label'".to_owned()));
         assert!(
-            listed_row("  \t  ", "echo", &[], &[], false).is_none(),
+            listed_row(
+                "  \t  ",
+                Some(&Run::Template("echo".to_owned())),
+                &[],
+                "wp",
+                &[],
+                false
+            )
+            .is_none(),
             "a blank line is no row"
         );
     }
@@ -398,8 +482,9 @@ mod tests {
     fn a_listed_row_carries_the_keys_beyond_enter() {
         let row = listed_row(
             "shore\t/x/w/shore.jxl",
-            "wp {payload}",
-            &[(Key::Tab, "wl-copy {payload}".to_owned())],
+            Some(&Run::Template("wp {payload}".to_owned())),
+            &[(Key::Tab, Run::Template("wl-copy {payload}".to_owned()))],
+            "wp",
             &[],
             false,
         )
