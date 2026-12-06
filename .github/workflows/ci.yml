@@ -12,11 +12,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # The bar's tests ride the modules' testing faces, and clippy needs them
-  # too: without them a test module's import is a false error.
-  FEATURES: mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing,nsh-audio/testing
-
 jobs:
   check:
     name: Format, lint and test
@@ -43,19 +38,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: mdrv-nsh-shell -> target
-      # `--all` reaches the nsh fork's crates through the path dependencies,
-      # and they follow nsh's own nightly format: the workspace's own
-      # packages are named instead.
+      # The scripts are the justfile's `check` and `test` as well: what a
+      # hook and a person run is what CI runs.
       - name: Format
-        run: cargo fmt --check $(cargo metadata --no-deps --format-version 1
-          | python3 -c "import json,sys; print(' '.join('-p ' + p['name'] for p in json.load(sys.stdin)['packages']))")
-      # Clippy does not fail the build on its warnings: the bar carries
-      # dozens (copies of signals, which copy themselves; long argument
-      # rows) older than this file. The tests need no display.
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --features "$FEATURES"
-      - name: Test
-        run: cargo test --workspace --features "$FEATURES"
+        run: scripts/fmt.sh --check
+      # The tests need no display.
+      - name: Clippy and test
+        run: scripts/test.sh
 
   build:
     name: Release build

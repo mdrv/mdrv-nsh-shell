@@ -87,8 +87,8 @@ windows by name, and the menus of its own settings file — a wallpaper
 walker's list with a preview of the held row's picture, for one. The
 same binary runs it and drives it:
 
-| Word              | What the launcher does                        |
-| ----------------- | --------------------------------------------- |
+| Word              | What the launcher does                         |
+| ----------------- | ---------------------------------------------- |
 | `toggle [source]` | open the launcher, or close it when it is open |
 | `show [source]`   | open it                                        |
 | `hide`            | close it                                       |
@@ -149,7 +149,8 @@ the releases build against the commit `nsh.rev` names; move the file
 when the fork moves.
 
 ```sh
-cargo test --workspace --features mdrv-bar/testing,nsh-mpris/testing,nsh-osk/testing,nsh-upower/testing,nsh-tray/testing,nsh-audio/testing
+just check                   # the format, as CI reads it
+just test                    # clippy, then every test
 cargo run -p mdrv-bar        # from bar/, `nsh run` builds the real host
 
 # A player on the session bus, to try the strip's media button by hand
@@ -157,10 +158,22 @@ cargo run -p mdrv-bar        # from bar/, `nsh run` builds the real host
 cargo run -p nsh-mpris --features testing --example fake-player -- fake
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same tests, clippy and the format
-check on an Ubuntu runner, and builds the release binary; the tests need
-no display. A push of a `v*` tag builds the release for both
-architectures and publishes it (`.github/workflows/release.yml`).
+Every command is a recipe in the `justfile` (`just` lists them), and
+`scripts/fmt.sh` and `scripts/test.sh` are what CI
+(`.github/workflows/ci.yml`) runs too, on an Ubuntu runner: a hook, a
+person and a workflow never drift apart. The tests need no display. CI
+also builds the release binary. A push of a `v*` tag builds the release
+for both architectures and publishes it (`.github/workflows/release.yml`).
+
+`prek install` in a clone puts the hooks in place: `just check` at every
+commit, `just gate` at every push. A clone without it commits without
+them.
+
+A release walks the same door: `just bump X.Y.Z` says the version in
+every place the repo keeps one and commits it, `just tag` marks that
+commit with an annotated tag, and `git push origin main --follow-tags`
+sends both. The tag's workflow (`release.yml`) runs a gate job before
+it builds anything: a tag pushed alone starts no hook.
 
 ## Installing
 
@@ -195,12 +208,12 @@ The binary links GTK4 and gtk4-layer-shell, and draws the strip's icons
 with JetBrainsMono Nerd Font; without the font the glyphs fall back to
 boxes. The layer shell is packaged nearly everywhere:
 
-| Where                              | Package                                                    |
-| ---------------------------------- | ---------------------------------------------------------- |
-| Arch, Arch Linux ARM               | `gtk4-layer-shell` (extra)                                  |
-| Debian 13, Ubuntu 25.04 and newer  | `libgtk4-layer-shell0`                                      |
-| Fedora, Alpine edge                | `gtk4-layer-shell`                                          |
-| Ubuntu 24.04                       | none packaged: build v1.3.0 from source (CI's `linux-deps` action has the commands) |
+| Where                             | Package                                                                             |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| Arch, Arch Linux ARM              | `gtk4-layer-shell` (extra)                                                          |
+| Debian 13, Ubuntu 25.04 and newer | `libgtk4-layer-shell0`                                                              |
+| Fedora, Alpine edge               | `gtk4-layer-shell`                                                                  |
+| Ubuntu 24.04                      | none packaged: build v1.3.0 from source (CI's `linux-deps` action has the commands) |
 
 At run time the strip reads the machine through what is on it: `pactl`
 for the sinks (without it the control card has no sink rows),

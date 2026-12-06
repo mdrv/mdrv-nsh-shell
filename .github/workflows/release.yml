@@ -8,8 +8,37 @@ permissions:
   contents: write
 
 jobs:
+  # The same gate a push runs, for a tag pushed alone starts no hook:
+  # a release goes out through the door too.
+  gate:
+    name: Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mdrv-nsh-shell
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: mdrv-nsh-shell
+      - id: fork
+        run: echo "rev=$(cat nsh.rev)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: mdrv/nsh
+          ref: ${{ steps.fork.outputs.rev }}
+          path: nsh
+      - uses: ./mdrv-nsh-shell/.github/actions/linux-deps
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mdrv-nsh-shell -> target
+      - run: scripts/fmt.sh --check
+      - run: scripts/test.sh
+
   build:
     name: Build for ${{ matrix.arch }}
+    needs: gate
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:

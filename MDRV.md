@@ -92,6 +92,13 @@ the window beneath.
   grants none: without a root the load only warns (`js: … not granted`)
   and the element paints nothing. `bar/src/main.rs` grants the XDG icon
   directories; `bar/nsh.json` declares the same roots for a manifest run.
+- One door: every command is a recipe in the `justfile`, and
+  `scripts/fmt.sh`, `scripts/test.sh` are what CI runs too, so a hook, a
+  person and a workflow never drift apart. `prek.toml` only calls recipes
+  (`just check` at a commit, `just gate` at a push). A release is the
+  same door: `just bump X.Y.Z`, `just tag`, then `git push origin main
+  --follow-tags`, the tag's workflow running a gate job — a tag pushed
+  alone starts no hook. Never `cargo fmt --all` here: it reaches the fork's crates through the path dependencies.
 
 ## The launcher (`launch/`)
 
