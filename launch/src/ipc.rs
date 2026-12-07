@@ -100,6 +100,13 @@ impl From<Command> for Word {
 pub(crate) enum Item {
     /// A word from the socket.
     Word(Word),
+    /// A dmenu's ask: the lines a pipe handed `mdrv-launch dmenu`, the
+    /// prompt over them, and the stream their pick is answered on.
+    Dmenu {
+        prompt: String,
+        lines: Vec<String>,
+        reply: UnixStream,
+    },
     /// The settings a reload of the file found, or why it found none.
     Config(Result<Arc<config::Config>, Arc<config::Error>>),
 }
@@ -122,6 +129,30 @@ pub fn send(path: &Path, word: impl Into<Word>) -> std::io::Result<()> {
     let word = word.into();
     let mut stream = UnixStream::connect(path)?;
     stream.write_all(word.as_text().as_bytes())
+}
+
+/// Asks the launcher at `path` to choose one of `lines`, `prompt` shown
+/// over them, and blocks until a row is picked or the box is put away:
+/// the picked line, or none when nothing was.
+pub fn ask(path: &Path, prompt: Option<&str>, lines: &[String]) -> std::io::Result<Option<String>> {
+    let mut stream = UnixStream::connect(path)?;
+    let mut text = String::from("dmenu");
+    if let Some(prompt) = prompt {
+        text.push(' ');
+        text.push_str(prompt.replace('\n', " ").trim());
+    }
+    text.push('\n');
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    stream.write_all(text.as_bytes())?;
+    // The ask is whole; the same stream carries the answer back.
+    stream.shutdown(std::net::Shutdown::Write)?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    // A picked line ends in its newline; nothing at all is a dismissal.
+    Ok(answer.strip_suffix('\n').map(str::to_owned))
 }
 
 /// What the reading thread hands the engine: the items it read, and the
@@ -162,10 +193,10 @@ impl Commands {
             .name("mdrv-launch-ipc".into())
             .spawn(move || {
                 for stream in listener.incoming().flatten() {
-                    let Some(command) = read_command(stream) else {
+                    let Some(item) = read_item(stream) else {
                         continue;
                     };
-                    deliver(&queue, Item::Word(command));
+                    deliver(&queue, item);
                 }
                 std::fs::remove_file(path).ok();
             })?;
@@ -197,12 +228,43 @@ fn deliver(queue: &Arc<Mutex<Queue>>, item: Item) {
     }
 }
 
-/// One connection carries one word: a command and, at most, a source's
-/// name after it.
-fn read_command(mut stream: UnixStream) -> Option<Word> {
-    let mut buffer = [0_u8; 64];
-    let read = stream.read(&mut buffer).ok()?;
-    Word::parse(std::str::from_utf8(&buffer[..read]).ok()?)
+/// The most a dmenu's ask may carry: a mebi of lines, and no more.
+const MAX: usize = 1 << 20;
+
+/// What one connection asks, read to the stream's end (a word is tiny;
+/// a dmenu's lines are as long as the pipe made them): a word, or a
+/// dmenu's ask. An ask past [`MAX`] is refused whole.
+fn read_item(stream: UnixStream) -> Option<Item> {
+    let mut text = String::new();
+    let read = stream.try_clone().ok()?;
+    read.take(MAX as u64 + 1).read_to_string(&mut text).ok()?;
+    if text.len() > MAX {
+        return None;
+    }
+    if !text.contains('\n') {
+        return Word::parse(&text).map(Item::Word);
+    }
+    dmenu_item(text, stream)
+}
+
+/// The dmenu ask `text` spells: `dmenu` and an optional prompt on the
+/// first line, the lines to choose from after it, one each. Anything
+/// else is no ask.
+fn dmenu_item(text: String, reply: UnixStream) -> Option<Item> {
+    let (head, body) = text.split_once('\n')?;
+    let (word, prompt) = head.split_once(char::is_whitespace).unwrap_or((head, ""));
+    if word.trim() != "dmenu" {
+        return None;
+    }
+    let lines: Vec<String> = body.lines().map(str::to_owned).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(Item::Dmenu {
+        prompt: prompt.trim().to_owned(),
+        lines,
+        reply,
+    })
 }
 
 /// The future behind [`Commands::next`].
@@ -296,6 +358,47 @@ mod tests {
             Commands::listen(&path),
             Err(refused) if refused.kind() == std::io::ErrorKind::AddrInUse
         ));
+    }
+
+    #[test]
+    fn a_dmenu_ask_carries_its_prompt_its_lines_and_its_reply() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("mdrv-launch.sock");
+        let commands = Commands::listen(&path).unwrap();
+        let mut stream = UnixStream::connect(&path).unwrap();
+        stream.write_all(b"dmenu go\none\ntwo words\n").unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        match heard(&commands) {
+            Item::Dmenu {
+                prompt,
+                lines,
+                mut reply,
+            } => {
+                assert_eq!(prompt, "go");
+                assert_eq!(
+                    lines,
+                    [String::from("one"), String::from("two words")],
+                    "the lines whole, the header line no row"
+                );
+                // The same stream answers: the asker reads the pick.
+                reply.write_all(b"two words\n").unwrap();
+                // Dropped before the read: the read waits for the
+                // stream's end, and the stream's end is this drop.
+                drop(reply);
+                let mut answer = String::new();
+                stream.read_to_string(&mut answer).unwrap();
+                assert_eq!(answer, "two words\n");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_ask_that_is_no_dmenu_or_carries_no_lines_is_refused() {
+        let (mine, _theirs) = UnixStream::pair().unwrap();
+        assert!(dmenu_item("toggle\none\n".to_owned(), mine.try_clone().unwrap()).is_none());
+        assert!(dmenu_item("dmenu\n".to_owned(), mine.try_clone().unwrap()).is_none());
+        assert!(dmenu_item("dmenu go".to_owned(), mine).is_none());
     }
 
     /// The next item the socket's reader hands the queue, once it has

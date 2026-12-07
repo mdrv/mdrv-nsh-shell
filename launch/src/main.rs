@@ -3,7 +3,7 @@
 //! compositor's bind), optionally naming a source (`mdrv-launch toggle
 //! windows`).
 
-use std::process::Termination;
+use std::{io::Read as _, process::Termination};
 
 use clap::{Parser, Subcommand};
 use mdrv_launch::ipc;
@@ -42,6 +42,13 @@ enum Command {
     /// Check the settings file: the launcher's own rules, and the
     /// TypeScript's when `tsc` is installed.
     Check,
+    /// Choose one of the lines read from the standard input, the pick
+    /// printed to the standard output: a dmenu.
+    Dmenu {
+        /// The prompt shown over the lines.
+        #[arg(short, value_name = "PROMPT")]
+        prompt: Option<String>,
+    },
 }
 
 fn main() {
@@ -57,6 +64,10 @@ fn main() {
     let (command, source) = match command {
         Command::Check => {
             check();
+            return;
+        }
+        Command::Dmenu { prompt } => {
+            dmenu(&path, prompt.as_deref());
             return;
         }
         Command::Toggle { source } => (ipc::Command::Toggle, source),
@@ -117,6 +128,31 @@ fn check() {
     }
     if !ok {
         std::process::exit(1);
+    }
+}
+
+/// The dmenu: the lines on the standard input are the rows of the box,
+/// the picked one printed whole — nothing at all and a failing status
+/// when the box is put away without a pick. A pipe of nothing asks
+/// nothing.
+fn dmenu(path: &std::path::Path, prompt: Option<&str>) {
+    env_logger::init();
+    let mut text = String::new();
+    if std::io::stdin().read_to_string(&mut text).is_err() {
+        log::error!("the lines on the standard input are not text");
+        std::process::exit(2);
+    }
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    if lines.is_empty() {
+        std::process::exit(1);
+    }
+    match ipc::ask(path, prompt, &lines) {
+        Ok(Some(picked)) => println!("{picked}"),
+        Ok(None) => std::process::exit(1),
+        Err(e) => {
+            log::error!("the launcher is not answering on {}: {e}", path.display());
+            std::process::exit(2);
+        }
     }
 }
 

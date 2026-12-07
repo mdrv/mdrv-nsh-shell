@@ -244,6 +244,17 @@ pub fn Launch() -> impl IntoElement {
         });
     });
 
+    // The process a dmenu's ask came from hears its dismissal: the box
+    // put away, or another source shown, answers nothing. A pick has
+    // already answered by then — a pick puts the box away too.
+    effect(move || {
+        let open = state.open.get();
+        let active = state.active.get();
+        if !open || active != "dmenu" {
+            state.sources.get().dmenu().dismiss();
+        }
+    });
+
     // The words (`mdrv-launch toggle` and friends) on the socket, and the
     // configuration file's changes, reach the engine thread here.
     let commands = match ipc::socket_path().map(|path| ipc::Commands::listen(&path)) {
@@ -269,6 +280,18 @@ pub fn Launch() -> impl IntoElement {
             loop {
                 match commands.next().await {
                     Item::Word(word) => hear(&state, &commands, word),
+                    Item::Dmenu {
+                        prompt,
+                        lines,
+                        reply,
+                    } => {
+                        // The ask fills the dmenu and shows it, the
+                        // asking process waiting on the other end of
+                        // the stream.
+                        let dmenu = state.sources.get_untracked().dmenu();
+                        dmenu.ask(prompt, lines, reply);
+                        show(&state, Some("dmenu".to_owned()));
+                    }
                     Item::Config(Ok(found)) => {
                         log::info!("the launcher's settings: {}", found.describe());
                         state.config.set(found);
@@ -388,7 +411,11 @@ pub(crate) fn accept_with(state: State, rows: Memo<Vec<Row>>, key: Key) {
     match &deed {
         Deed::Switch(name) => enter(&state, name),
         Deed::None => {}
-        Deed::App(_) | Deed::Shell(_) | Deed::Focus(_) | Deed::Computed { .. } => {
+        Deed::App(_)
+        | Deed::Shell(_)
+        | Deed::Focus(_)
+        | Deed::Computed { .. }
+        | Deed::Choose(_) => {
             let Some(source) = state
                 .sources
                 .get_untracked()

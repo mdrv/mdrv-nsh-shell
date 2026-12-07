@@ -905,7 +905,7 @@ fn menus<'js>(
                  24 at most"
             )));
         }
-        if matches!(name.as_str(), "apps" | "windows") {
+        if matches!(name.as_str(), "apps" | "windows" | "dmenu") {
             return Err(say(format!(
                 "a menu is named `{name}`: the launcher's own sources keep that name"
             )));

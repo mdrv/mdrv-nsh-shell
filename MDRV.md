@@ -105,7 +105,13 @@ the window beneath.
 The same repo also carries `mdrv-launch`, a text-only run box standing in
 for tofi: `mdrv-launch` runs the daemon, `mdrv-launch toggle|show|hide|reload`
 is the IPC a compositor bind sends (the socket is `mdrv-launch.sock` in the
-runtime directory). One layer window in a configurable corner (bottom
+runtime directory). A pipe makes a dmenu of the box too:
+`some-list | mdrv-launch dmenu [-p prompt]` shows the lines of the
+standard input as rows, and the picked line comes back to the pipe word
+for word — nothing runs on a pick, the deed is the asker's. A dismissal
+(Escape, the closing moment, another source shown) answers nothing and
+fails the command; `dmenu` is the launcher's own source, and no menu of
+the settings may take its name. One layer window in a configurable corner (bottom
 right by default), keyboard exclusive while open, closed by Escape, by
 the bind, and after `close_after` seconds without typing or moving. Its settings
 live at `~/.config/mdrv-launch/config.ts` — prompt, font and colors,

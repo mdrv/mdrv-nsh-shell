@@ -94,9 +94,14 @@ same binary runs it and drives it:
 | `hide`            | close it                                       |
 | `reload`          | read the settings file again                   |
 | `check`           | check the settings file                        |
+| `dmenu [-p word]` | choose a line of the standard input, the pick printed |
 
 A source is named bare: `mdrv-launch toggle windows`, `mdrv-launch toggle
-wallpaper` for a menu of the settings. While it is open the keyboard is
+wallpaper` for a menu of the settings. A pipe makes a dmenu of the box:
+`list | mdrv-launch dmenu` shows the pipe's lines as rows, and the
+picked one comes back to the pipe word for word — nothing at all and a
+failing status when the box is put away without a pick (`-p` names the
+prompt over the lines). While it is open the keyboard is
 its own: type to filter, Up and Down walk the list (the box shows a
 window of rows that rolls along), Enter runs, and Ctrl+Enter, Shift+Enter,
 Alt+Enter and Tab run what the settings carry for them. The keys beyond

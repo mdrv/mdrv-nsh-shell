@@ -1,6 +1,7 @@
 //! What the launcher lists: sources of rows. The desktop's applications
-//! are one, the compositor's windows another, and every menu of the
-//! settings one more. The box asks whichever is active the same things
+//! are one, the compositor's windows another, every menu of the
+//! settings one more, and the lines a pipe hands `mdrv-launch dmenu`
+//! one more still. The box asks whichever is active the same things
 //! — its prompt, the rows matching what is typed, and what a picked row
 //! does — so one more source is one more file and one line in
 //! [`Sources::build`].
@@ -11,7 +12,7 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use crate::{apps::Apps, config::Config, menus::MenuSource, windows::Windows};
+use crate::{apps::Apps, config::Config, dmenu::Dmenu, menus::MenuSource, windows::Windows};
 
 /// What picking a row does. A source that lists only [`Deed::App`] and
 /// [`Deed::Shell`] rows needs no `pick` of its own; a source with other
@@ -34,6 +35,9 @@ pub(crate) enum Deed {
         payload: String,
         shown: Option<String>,
     },
+    /// A dmenu row's line: handed back to the process that asked, and
+    /// nothing runs.
+    Choose(String),
     /// Makes the source of that name the active one (the switcher's rows).
     Switch(String),
     /// Nothing: a row that only speaks — a list still being made, or one
@@ -219,6 +223,8 @@ pub(crate) type Shared = Rc<dyn Source>;
 pub(crate) struct Sources {
     from: Arc<Config>,
     all: Vec<Shared>,
+    /// The dmenu's ask in flight, if the socket carries one.
+    dmenu: Rc<Dmenu>,
 }
 
 impl PartialEq for Sources {
@@ -231,10 +237,12 @@ impl Sources {
     /// The source a plain open (`mdrv-launch toggle`) shows.
     pub(crate) const DEFAULT: &str = "apps";
 
-    /// The sources of `config`: the applications, the compositor's windows
-    /// when there is a compositor, and every menu the settings name.
+    /// The sources of `config`: the applications, the dmenu's ask, the
+    /// compositor's windows when there is a compositor, and every menu
+    /// the settings name.
     pub(crate) fn build(config: &Config, hypr: Option<Rc<nsh_hyprland::Hyprland>>) -> Self {
-        let mut all: Vec<Shared> = vec![Rc::new(Apps::new())];
+        let dmenu = Dmenu::new();
+        let mut all: Vec<Shared> = vec![Rc::new(Apps::new()), dmenu.clone()];
         if let Some(hypr) = hypr {
             all.push(Rc::new(Windows::new(hypr)));
         }
@@ -248,7 +256,14 @@ impl Sources {
         Self {
             from: Arc::new(config.clone()),
             all,
+            dmenu,
         }
+    }
+
+    /// The dmenu, the source whose lines the socket's asks fill and
+    /// whose pick answers the asking process.
+    pub(crate) fn dmenu(&self) -> Rc<Dmenu> {
+        self.dmenu.clone()
     }
 
     /// The source of that name, if there is one.

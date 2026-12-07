@@ -18,7 +18,9 @@
 //! lists, run through a line of the settings when picked — by
 //! `mdrv-launch toggle <menu>`. A `/` typed first swaps the rows for the
 //! sources themselves, and naming one switches to it; Backspace on an
-//! empty line puts the launcher away.
+//! empty line puts the launcher away. A pipe of lines makes a dmenu of
+//! the box: `some-list | mdrv-launch dmenu` shows the lines, and the
+//! picked one comes back to the pipe ([`dmenu`]).
 //!
 //! While the keys hold a row that shows something — a menu row's
 //! picture, an entry's or a window's theme icon — it draws in a window
@@ -41,6 +43,7 @@ use nsh_core::prelude::*;
 
 pub mod apps;
 pub mod config;
+mod dmenu;
 pub mod ipc;
 mod menus;
 mod shell;
