@@ -157,6 +157,9 @@ pub(crate) fn slider(
                 max: Some(1.0),
                 now: Some(now),
                 text: Some(format!("{}%", (now * 100.0) as u32).into()),
+                // The text-selection fields are the editors' channel to the
+                // platform inputs (nsh 0.11), not app API: nothing here selects text.
+                ..Default::default()
             })
         })
         .accessibility_actions(vec![action("increment"), action("decrement")])
