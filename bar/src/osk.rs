@@ -681,12 +681,16 @@ mod tests {
         );
         let long = chrono::Local::now().format("%B %-d, %Y").to_string();
         assert!(!app.shows(&long), "the formats stayed down");
-        // A flick up types the long form the same way. Its capital `D`
-        // is no key of the layout: it goes out as the lower `d` under a
-        // shift that ends with it, the way a keyboard types a capital —
-        // growing the keymap for it raced the map's readers, and
-        // Hyprland dropped the first key of a fresh map.
-        let d = keymap.code(&Output::Char('d')).unwrap().raw();
+        // A flick up types the long form the same way. Its capital first
+        // letter is no key of the layout: it goes out as the lower letter
+        // under a shift that ends with it, the way a keyboard types a
+        // capital — growing the keymap for it raced the map's readers,
+        // and Hyprland dropped the first key of a fresh map.
+        let first = long.chars().next().unwrap();
+        let d = keymap
+            .code(&Output::Char(first.to_ascii_lowercase()))
+            .unwrap()
+            .raw();
         let mut rest = vec![
             Event::Mod(Mod::Shift, true),
             Event::Key {
