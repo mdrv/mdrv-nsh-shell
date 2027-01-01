@@ -146,12 +146,16 @@ fn panel(
                     colors,
                 ))
                 .child(
-                    text(move || format!("{}%", (value.get() * 100.0) as u32))
-                        .font_family(theme::FONT)
-                        .text_size(px(theme::TEXT))
-                        .number_of_lines(1)
-                        .tabular_nums()
-                        .text_color(colors.muted),
+                    // A fixed box wide enough for "100%": the digits
+                    // grow inside it, the rail beside it never moves.
+                    view().w(px(34.0)).child(
+                        text(move || format!("{}%", (value.get() * 100.0) as u32))
+                            .font_family(theme::FONT)
+                            .text_size(px(theme::TEXT))
+                            .number_of_lines(1)
+                            .tabular_nums()
+                            .text_color(colors.muted),
+                    ),
                 ),
         );
     if let Some(audio) = audio {
@@ -282,7 +286,26 @@ fn sink_row(audio: &Audio, sink: nsh_audio::Sink, colors: Palette) -> Vec<AnyEle
             .flex_row()
             .items_center()
             .gap(px(theme::GAP))
-            .child(slider(value, Some(truth), None, change, || {}, colors))
+            .child(slider(
+                value,
+                Some(truth),
+                Some("Volume".into()),
+                change,
+                || {},
+                colors,
+            ))
+            .child(
+                // A fixed box wide enough for "100%": the digits grow
+                // inside it, the rail beside it never moves.
+                view().w(px(34.0)).child(
+                    text(move || format!("{}%", (value.get() * 100.0) as u32))
+                        .font_family(theme::FONT)
+                        .text_size(px(theme::TEXT))
+                        .number_of_lines(1)
+                        .tabular_nums()
+                        .text_color(colors.muted),
+                ),
+            )
             .child(
                 bar_button()
                     .colors(colors)
