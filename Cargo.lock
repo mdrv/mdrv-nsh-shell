@@ -2986,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "mdrv-bar"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "clap",
@@ -3012,7 +3012,7 @@ dependencies = [
 
 [[package]]
 name = "mdrv-launch"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "env_logger",
@@ -3213,7 +3213,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-audio"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "libc",
  "log",
@@ -3314,7 +3314,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-dbus"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-io",
  "futures-util",
@@ -3370,7 +3370,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-hyprland"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "log",
  "nsh-core",
@@ -3443,7 +3443,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-osk"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "log",
  "memfd",
@@ -3513,7 +3513,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-tray"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-io",
  "freedesktop-icons",
@@ -3553,7 +3553,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-upower"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-io",
  "futures-util",
