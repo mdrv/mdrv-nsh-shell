@@ -80,7 +80,7 @@ pub(crate) fn windows(
             kb_osk, display, index, strip, bar, opacity, locale, kb_flick, kb_date, colors,
         ),
         formats_window(
-            fmt_osk, display, index, fmt_flick, fmt_locale, fmt_date, colors,
+            fmt_osk, display, index, fmt_flick, fmt_locale, fmt_date, colors, bar,
         ),
     ]
 }
@@ -101,6 +101,7 @@ pub(crate) fn formats_window(
     locale: Signal<crate::config::Locale>,
     date_ref: ElementRef,
     colors: Palette,
+    bar: Signal<Side>,
 ) -> AnyElement {
     let (width, height) = (display.bounds.size.width.0, display.bounds.size.height.0);
     let (open_osk, cards_osk, cards_flick, cards_locale, cards_date) =
@@ -126,6 +127,8 @@ pub(crate) fn formats_window(
                     cards_locale,
                     cards_date.clone(),
                     colors,
+                    (width, height),
+                    bar.get(),
                 ))
             })
         })
@@ -143,18 +146,20 @@ fn formats_root(
     locale: Signal<crate::config::Locale>,
     date_ref: ElementRef,
     colors: Palette,
+    screen: (f32, f32),
+    bar: Side,
 ) -> AnyElement {
     let scrim = flick.clone();
     view()
         .w_full()
         .h_full()
-        .child(
-            view()
-                .w_full()
-                .h_full()
-                .bg(colors.painted(0.02))
-                .on_press(move || scrim.set(false)),
-        )
+        .pointer_events(PointerEvents::BoxNone)
+        .child(crate::ui::scrim::dismiss(
+            bar,
+            screen,
+            Some(colors.painted(0.02)),
+            move || scrim.set(false),
+        ))
         .child(date_formats(osk, flick, locale, date_ref, colors))
         .into_element()
 }
@@ -586,6 +591,8 @@ mod tests {
                             cards_locale,
                             cards_date.clone(),
                             Palette::default(),
+                            (1600.0, 900.0),
+                            crate::shell::Side::Bottom,
                         )
                     })
                     .unwrap_or_else(|| view().into_element()) as AnyElement

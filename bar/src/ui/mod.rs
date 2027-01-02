@@ -3,6 +3,7 @@
 
 pub(crate) mod button;
 pub(crate) mod keys;
+pub(crate) mod scrim;
 pub(crate) mod slider;
 pub(crate) mod text;
 pub(crate) mod theme;

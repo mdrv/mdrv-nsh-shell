@@ -2,7 +2,9 @@
 //! window of its own above the strip.
 
 use nsh_core::{
-    desktop::{Display, WindowAnchor, WindowAttributes, WindowKind, WindowLevel},
+    desktop::{
+        Display, WindowAnchor, WindowAttributes, WindowKind, WindowLevel, WindowPointerEvents,
+    },
     prelude::*,
 };
 use nsh_tray::{Entry, IconSource, Toggle, Tray, TrayItem};
@@ -238,12 +240,13 @@ pub(crate) fn menu_window(
             view()
                 .w_full()
                 .h_full()
-                .child(
-                    view()
-                        .w_full()
-                        .h_full()
-                        .on_press(move || scrim_menus.set(None)),
-                )
+                .pointer_events(PointerEvents::BoxNone)
+                .child(crate::ui::scrim::dismiss(
+                    side.get(),
+                    (width, height),
+                    None,
+                    move || scrim_menus.set(None),
+                ))
                 .child(dynamic(move || {
                     let x = placed.get().map(|open| open.x).unwrap_or(0.0);
                     let panel = view().absolute().child(panel(&items_tray, menus, colors));
@@ -295,10 +298,14 @@ pub(crate) fn panel(tray: &Tray, menus: Menus, colors: Palette) -> AnyElement {
 }
 
 /// The attributes of a menu window: the whole screen at the overlay
-/// level, keeping no room and taking no keyboard.
+/// level, keeping no room and taking no keyboard. The window takes the
+/// pointer only over its views: its cards ride above the strip, and a
+/// window that took the whole screen would keep the strip's clicks from
+/// reaching it for as long as a card stands.
 pub(crate) fn menu_layer() -> WindowAttributes {
     let mut attributes = crate::shell::layer(WindowAnchor::All);
     attributes.level = Some(WindowLevel::AboveDock);
+    attributes.pointer_events = Some(WindowPointerEvents::BoxNone);
     attributes
 }
 

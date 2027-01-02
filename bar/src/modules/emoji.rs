@@ -170,6 +170,7 @@ pub(crate) fn picker_window(
                 shown,
                 osk.clone(),
                 side.get(),
+                (width, height),
                 locale.get(),
                 recent,
                 index,
@@ -185,6 +186,7 @@ fn panel(
     shown: Signal<Option<usize>>,
     osk: Osk,
     side: Side,
+    screen: (f32, f32),
     locale: Locale,
     recent: Signal<Vec<SharedString>>,
     index: usize,
@@ -222,16 +224,16 @@ fn panel(
             view()
                 .w_full()
                 .h_full()
+                .pointer_events(PointerEvents::BoxNone)
                 // The wash keeps the window's first frame painting
                 // something: a first frame with nothing to paint never
                 // commits, and the window never maps.
-                .child(
-                    view()
-                        .w_full()
-                        .h_full()
-                        .bg(colors.painted(0.02))
-                        .on_press(move || close.set(None)),
-                )
+                .child(crate::ui::scrim::dismiss(
+                    side,
+                    screen,
+                    Some(colors.painted(0.02)),
+                    move || close.set(None),
+                ))
                 .child(card)
                 .into_element(),
         )

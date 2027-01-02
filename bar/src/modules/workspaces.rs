@@ -249,7 +249,13 @@ pub(crate) fn popup_window(
                     view()
                         .w_full()
                         .h_full()
-                        .child(view().w_full().h_full().on_press(move || scrim.set(None)))
+                        .pointer_events(PointerEvents::BoxNone)
+                        .child(crate::ui::scrim::dismiss(
+                            placed_side.get(),
+                            (width, height),
+                            None,
+                            move || scrim.set(None),
+                        ))
                         .child(dynamic({
                             // The content runs per open; the card's dynamic can
                             // only borrow, so it takes its own copy.
@@ -385,9 +391,25 @@ fn card(
 
 #[cfg(test)]
 mod tests {
-    use nsh_hyprland::Workspace;
+    use std::{
+        path::PathBuf,
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
+
+    use nsh_hyprland::{Workspace, testing::Compositor};
+    use nsh_testing::Headless;
 
     use super::mine;
+    use super::*;
+
+    /// The sockets' directory the probe reads at its mount. A mutex, not
+    /// a `OnceLock`: each fake compositor hands its own over.
+    static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// One fake compositor at a time: whichever test holds this also
+    /// owns the directory above while its app mounts.
+    static SOLO: Mutex<()> = Mutex::new(());
+    const WAIT: Duration = Duration::from_secs(10);
 
     /// The compositor's answer, as its JSON says it.
     fn all() -> Vec<Workspace> {
@@ -403,11 +425,80 @@ mod tests {
         .expect("the compositor's workspaces")
     }
 
+    /// A compositor with two ordinary workspaces on the probe's screen.
+    fn answers(command: &str) -> String {
+        match command {
+            "j/monitors" => r#"[{"id": 0, "name": "eDP-1", "focused": true, "width": 1920, "height": 1080, "scale": 1,
+                 "activeWorkspace": {"id": 5, "name": "5"}}]"#
+                .to_owned(),
+            "j/workspaces" => r#"[
+                 {"id": 5, "name": "5", "monitor": "eDP-1", "monitorID": 0, "windows": 1},
+                 {"id": 9, "name": "9", "monitor": "eDP-1", "monitorID": 0, "windows": 0},
+                 {"id": -99, "name": "special:notes", "type": "special", "monitor": "", "monitorID": -1}
+             ]"#
+            .to_owned(),
+            "j/clients" => "[]".to_owned(),
+            "j/activeworkspace" => r#"{"id": 5, "name": "5", "monitor": "eDP-1"}"#.to_owned(),
+            "j/activewindow" => r#"{"address": "0x1", "mapped": true, "class": "kitty",
+                 "title": "one", "workspace": {"id": 5, "name": "5"}, "monitor": 0}"#
+                .to_owned(),
+            command if command.starts_with("dispatch ") => "ok".to_owned(),
+            _ => "no such command".to_owned(),
+        }
+    }
+
+    /// The strip's own workspaces on one screen, as the bar mounts them.
+    #[component]
+    fn PressProbe() -> impl IntoElement {
+        let dir = DIR.lock().unwrap().clone().unwrap();
+        let sockets = nsh_hyprland::Sockets::in_dir(&dir);
+        let hypr = Hyprland::to(sockets).unwrap();
+        view()
+            .relative()
+            .w(px(360.0))
+            .h(px(theme::HEIGHT))
+            .child(workspaces(
+                hypr,
+                "eDP-1".into(),
+                false,
+                signal(None),
+                0,
+                &Palette::default(),
+            ))
+    }
+
     #[test]
     fn the_screen_keeps_its_own_ordinary_workspaces_in_order() {
         let all = all();
         let mine = mine(&all, "eDP-1");
         let ids: Vec<i64> = mine.iter().map(|w| w.id).collect();
         assert_eq!(ids, [2, 3, 11]);
+    }
+
+    #[test]
+    fn a_workspace_button_switches_the_workspace() {
+        let _solo = SOLO.lock().unwrap();
+        let fake = Compositor::start(answers);
+        *DIR.lock().unwrap() = Some(fake.dir().to_path_buf());
+        let mut app = Headless::start(nsh_engine::EngineConfig::new(nsh_testing::windowed_root::<
+            PressProbe,
+        >()))
+        .unwrap();
+        app.first_render().unwrap();
+        app.wait_for_within("9", WAIT).unwrap();
+
+        app.press("label:9").unwrap();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let asked = fake.asked();
+            if asked.iter().any(|command| command.contains("workspace 9")) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no switch request; the compositor heard: {asked:?}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }

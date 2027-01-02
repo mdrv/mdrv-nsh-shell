@@ -361,17 +361,17 @@ pub(crate) fn preview_window(
                     view()
                         .w_full()
                         .h_full()
+                        .pointer_events(PointerEvents::BoxNone)
                         // A wash over the whole screen: a first frame with
                         // nothing to paint never commits, and the window
                         // never maps. Two percent is imperceptible; the
                         // calendar and the emoji picker carry the same.
-                        .child(
-                            view()
-                                .w_full()
-                                .h_full()
-                                .bg(colors.painted(0.02))
-                                .on_press(move || scrim.set(None)),
-                        )
+                        .child(crate::ui::scrim::dismiss(
+                            placed_side.get(),
+                            (width, height),
+                            Some(colors.painted(0.02)),
+                            move || scrim.set(None),
+                        ))
                         .child({
                             let card = view()
                                 .w(px(280.0))
@@ -440,13 +440,13 @@ pub(crate) fn calendar_window(
                     view()
                         .w_full()
                         .h_full()
-                        .child(
-                            view()
-                                .w_full()
-                                .h_full()
-                                .bg(colors.painted(0.02))
-                                .on_press(close),
-                        )
+                        .pointer_events(PointerEvents::BoxNone)
+                        .child(crate::ui::scrim::dismiss(
+                            placed_side.get(),
+                            (width, height),
+                            Some(colors.painted(0.02)),
+                            close,
+                        ))
                         .child(beside_clock(
                             cards_clock,
                             placed_side,
