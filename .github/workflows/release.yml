@@ -126,3 +126,17 @@ jobs:
           # copied from: an asset without an architecture in its name
           # misleads the machine that reads it.
           gh release upload "$TAG" ./*.tar.zst ./*.tar.zst.sha256 --clobber
+
+      - name: Ask the fork's site to rebuild
+        env:
+          GH_TOKEN: ${{ secrets.DOCS_DISPATCH }}
+        run: |
+          # The site assembles the consumer pages at the latest releases, so
+          # a new release makes the published one stale. The token is the
+          # permission to dispatch mdrv/nsh's fork-site.yml; without it the
+          # site waits for the next push that touches website/.
+          if [ -z "$GH_TOKEN" ]; then
+            echo "No DOCS_DISPATCH: the fork's site waits for its next rebuild."
+            exit 0
+          fi
+          gh workflow run fork-site.yml -R mdrv/nsh
